@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-05
+
+### Added
+- **Live Streaming & Automatic `physproof.thisness.us` Sync (`scripts/lean_os_superopt.py`, `.github/workflows/ci.yml`):** Added `--stream` (streams real-time Lean 4 `bv_decide` candidate verdicts and QEMU `virt` boot results into `physproof.thisness.us/?room=lean-os` with zero-PII path scrubbing) and `--publish` (uploads verified `build/lean-os.json` to R2 `riscv/lean-os.json`, triggering live hot-reload in the `#riscv` cockpit). CI on `main` now runs the autonomous superopt verification loop and automatically streams & publishes when secrets are configured.
+
 ## [0.1.1] - 2026-12-05
 
 ### Changed

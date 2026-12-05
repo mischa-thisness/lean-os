@@ -33,7 +33,7 @@ python3 scripts/emit_roms.py
 timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel build/boot_baseline.elf
 timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel build/boot_superopt.elf
 
-# 5. Run the autonomous superoptimization candidate verification loop
+# 5. Run the autonomous superoptimization candidate verification loop (add --stream --publish to live-sync physproof.thisness.us)
 python3 scripts/lean_os_superopt.py --out build/lean-os.json
 ```
 

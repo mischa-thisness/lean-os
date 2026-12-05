@@ -10,15 +10,105 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import emit_roms as roms  # noqa: E402
+
+DEFAULT_ENDPOINT = "https://physproof.thisness.us/"
+USER_AGENT = "lean-os-superopt/0.2"
+
+_SCRUB_PATTERNS = (
+    (re.compile(r"[A-Za-z]:\\Users\\[^\\\s\"'`]+", re.IGNORECASE), "<home>"),
+    (re.compile(r"/Users/[A-Za-z0-9._-]+"), "<home>"),
+    (re.compile(r"/home/[A-Za-z0-9._-]+"), "<home>"),
+)
+
+
+def scrub(text: str) -> str:
+    out = text
+    for rx, repl in _SCRUB_PATTERNS:
+        out = rx.sub(repl, out)
+    return out
+
+
+def stream_event(
+    endpoint: str,
+    room: str,
+    token: str,
+    *,
+    kind: str,
+    text: str,
+    module: str = "LeanOS.BootProof",
+    active: bool = True,
+) -> None:
+    if not token:
+        return
+    parsed = urllib.parse.urlsplit(endpoint)
+    q = urllib.parse.parse_qsl(parsed.query, keep_blank_values=True)
+    q = [(k, v) for k, v in q if k != "room"]
+    q.append(("room", room))
+    url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc, parsed.path or "/", urllib.parse.urlencode(q), ""))
+    payload = {
+        "session_id": "lean-os-superopt",
+        "active": active,
+        "active_module": module,
+        "model": "Lean 4 bv_decide",
+        "events": [
+            {
+                "kind": kind,
+                "module": module,
+                "model": "Lean 4 bv_decide",
+                "text": scrub(text)[:4096],
+                "ts": int(time.time() * 1000),
+            }
+        ],
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        method="POST",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=utf-8",
+            "X-PhysProof-Op": "ingest",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            resp.read()
+    except Exception as exc:
+        print(f"[stream warn] {exc}", file=sys.stderr)
+
+
+def publish_manifest(endpoint: str, sync_token: str, manifest_bytes: bytes) -> bool:
+    if not sync_token:
+        print("[publish warn] Missing SYNC_TOKEN / PHYSPROOF_SYNC_TOKEN; skipped R2 upload", file=sys.stderr)
+        return False
+    req = urllib.request.Request(
+        endpoint,
+        data=manifest_bytes,
+        method="PUT",
+        headers={
+            "Authorization": f"Bearer {sync_token}",
+            "Content-Type": "application/json; charset=utf-8",
+            "X-PhysProof-File": "riscv/lean-os.json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        body = resp.read().decode("utf-8", errors="replace")
+        print(f"Published riscv/lean-os.json -> {endpoint}: {body}", flush=True)
+        return True
 
 
 def verify_candidate_lean(name: str, lean_words_expr: str) -> tuple[bool, float, str]:
@@ -59,7 +149,32 @@ theorem cand_equiv : observe (run candRom 20 {{}}) = expectedBootObs := by decid
 def main() -> int:
     parser = argparse.ArgumentParser(description="Autonomous lean-os Aeneas + bv_decide superoptimization loop")
     parser.add_argument("--out", type=pathlib.Path, default=ROOT / "build" / "lean-os.json")
+    parser.add_argument("--endpoint", default=os.environ.get("PHYSPROOF_SYNC_URL", DEFAULT_ENDPOINT))
+    parser.add_argument("--room", default="lean-os", help="LiveTraceRoom room on physproof-live (default: lean-os)")
+    parser.add_argument("--stream", action="store_true", help="Stream candidate proofs & QEMU verdicts live to physproof.thisness.us")
+    parser.add_argument("--publish", action="store_true", help="PUT build/lean-os.json to R2 (riscv/lean-os.json) on physproof.thisness.us")
     args = parser.parse_args()
+
+    live_token = (
+        os.environ.get("PHYSPROOF_LIVE_TOKEN")
+        or os.environ.get("LIVE_INGEST_TOKEN")
+        or ""
+    ).strip()
+    sync_token = (
+        os.environ.get("PHYSPROOF_SYNC_TOKEN")
+        or os.environ.get("SYNC_TOKEN")
+        or ""
+    ).strip()
+
+    if args.stream and live_token:
+        stream_event(
+            args.endpoint,
+            args.room,
+            live_token,
+            kind="status",
+            text="Starting lean-os autonomous bv_decide superoptimization loop (4 RV64GC ROM candidates)",
+            active=True,
+        )
 
     candidates = [
         (
@@ -102,6 +217,15 @@ def main() -> int:
         verdict = "PROVED" if ok else "REJECTED"
         msg = f"{desc} [{dt_ms}ms]" if ok else f"{desc} -> Lean kernel counterexample ({detail[:110]}) [{dt_ms}ms]"
         print(f"[{verdict}] {cname} ({insns} insns, {nbytes} B): {msg}", flush=True)
+        if args.stream and live_token:
+            stream_event(
+                args.endpoint,
+                args.room,
+                live_token,
+                kind="lean" if ok else "status",
+                text=f"[{verdict}] {cname} ({insns} insns, {nbytes} B): {msg}",
+                active=True,
+            )
         trace.append({
             "candidate": cname,
             "verdict": verdict,
@@ -154,8 +278,26 @@ def main() -> int:
         "superopt_trace": trace,
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
-    args.out.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    raw_json = json.dumps(report, indent=2) + "\n"
+    args.out.write_text(raw_json, encoding="utf-8")
     print(f"Wrote {args.out}", flush=True)
+
+    if args.publish:
+        publish_manifest(args.endpoint, sync_token, raw_json.encode("utf-8"))
+
+    if args.stream and live_token:
+        stream_event(
+            args.endpoint,
+            args.room,
+            live_token,
+            kind="status",
+            text=(
+                f"Superopt loop complete: superopt {len(roms.SUPEROPT_WORDS)} insns ({len(roms.SUPEROPT_WORDS) * 4} B) "
+                f"vs baseline {len(roms.BASELINE_WORDS)} insns ({len(roms.BASELINE_WORDS) * 4} B) · "
+                f"QEMU virt \"{qemu_out.strip()}\" · 0 sorry"
+            ),
+            active=False,
+        )
     return 0
 
 

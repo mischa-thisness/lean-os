@@ -54,3 +54,20 @@ jobs:
             echo "${rom}: [${OUT}]"
             test "$OUT" = "OK"
           done
+
+      - name: Run autonomous bv_decide superopt loop & sync live to physproof.thisness.us
+        env:
+          PHYSPROOF_SYNC_TOKEN: ${{ secrets.PHYSPROOF_SYNC_TOKEN }}
+          PHYSPROOF_LIVE_TOKEN: ${{ secrets.PHYSPROOF_LIVE_TOKEN }}
+          PHYSPROOF_SYNC_URL: ${{ vars.PHYSPROOF_SYNC_URL || 'https://physproof.thisness.us/' }}
+        run: |
+          FLAGS="--out build/lean-os.json"
+          if [ "${{ github.event_name }}" = "push" ] && [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            if [ -n "$PHYSPROOF_LIVE_TOKEN" ]; then
+              FLAGS="$FLAGS --stream"
+            fi
+            if [ -n "$PHYSPROOF_SYNC_TOKEN" ]; then
+              FLAGS="$FLAGS --publish"
+            fi
+          fi
+          python3 scripts/lean_os_superopt.py $FLAGS
