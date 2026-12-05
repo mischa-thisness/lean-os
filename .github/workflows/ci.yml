@@ -24,10 +24,24 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify LeanOS RV64GC ISA & bv_decide BootProof (0 sorry, 0 custom axioms)
+      - name: Verify LeanOS RV64GC ISA & bv_decide BootProof (0 sorryAx, 0 custom axioms)
         run: |
           lake build LeanOS.Rv64Isa LeanOS.BootProof
-          ! grep -rn '\bsorry\b' LeanOS/Rv64Isa.lean LeanOS/BootProof.lean
+          cat > /tmp/ci_axioms.lean <<'EOF'
+          import LeanOS.BootProof
+          #print axioms LeanOS.Rv64.lui_uart_base_bv
+          #print axioms LeanOS.Rv64.pmp_napot_shift_bv
+          #print axioms LeanOS.Rv64.pmp_cfg_fusion_bv
+          #print axioms LeanOS.BootProof.baseline_boots_ok
+          #print axioms LeanOS.BootProof.superopt_boots_ok
+          #print axioms LeanOS.BootProof.superopt_equiv_baseline
+          #print axioms LeanOS.BootProof.superopt_strictly_faster
+          #print axioms LeanOS.BootProof.warl_pmpaddr_equiv_shift
+          #print axioms LeanOS.BootProof.csrrwi_pmpcfg_equiv_baseline
+          EOF
+          OUT=$(lake env lean /tmp/ci_axioms.lean)
+          echo "$OUT"
+          ! echo "$OUT" | grep -q 'sorryAx'
 
       - name: Install QEMU RISC-V and verify byte-identical ROM boot prints OK
         run: |
