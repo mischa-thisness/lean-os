@@ -1005,4 +1005,594 @@ theorem wcPolyMac_single_uniform (p : Nat) [NeZero p] (k1 : Fin p) (blocks : Lis
                 k2.val + p * (wcPolyHash p k1 blocks / p + 1) := by omega
     rw [hsum, Nat.add_mul_mod_self_left, Nat.mod_eq_of_lt k2.isLt]
 
+/-! ### Part 5: General Multi-Block Wegman–Carter Polynomial Root-Count & Forgery Bounds -/
+
+private theorem fpAdd_comm (p : Nat) [NeZero p] (a b : Fin p) :
+    fpAdd p a b = fpAdd p b a := by
+  apply Fin.ext
+  simp [fpAdd, Nat.add_comm]
+
+private theorem fpAdd_assoc (p : Nat) [NeZero p] (a b c : Fin p) :
+    fpAdd p (fpAdd p a b) c = fpAdd p a (fpAdd p b c) := by
+  apply Fin.ext
+  simp only [fpAdd]
+  rw [Nat.mod_add_mod, Nat.add_mod_mod, Nat.add_assoc]
+
+private theorem fpAdd_zero (p : Nat) [NeZero p] (a : Fin p) :
+    fpAdd p a 0 = a := by
+  apply Fin.ext
+  simp [fpAdd, Nat.mod_eq_of_lt a.isLt]
+
+private theorem fpZero_add (p : Nat) [NeZero p] (a : Fin p) :
+    fpAdd p 0 a = a := by
+  rw [fpAdd_comm, fpAdd_zero]
+
+private theorem fpAdd_right_cancel (p : Nat) [NeZero p] {x y z : Fin p}
+    (h : fpAdd p x z = fpAdd p y z) : x = y := by
+  have h' := congrArg (fpSub p · z) h
+  rwa [fpSub_add_cancel, fpSub_add_cancel] at h'
+
+private theorem fpSub_zero (p : Nat) [NeZero p] (a : Fin p) :
+    fpSub p a 0 = a := by
+  apply Fin.ext
+  simp only [fpSub, Fin.val_zero, Nat.sub_zero, Nat.add_mod_right, Nat.mod_eq_of_lt a.isLt]
+
+private theorem fpSub_self (p : Nat) [NeZero p] (a : Fin p) :
+    fpSub p a a = 0 := by
+  apply Fin.ext
+  simp only [fpSub, Fin.val_zero]
+  have ha : a.val < p := a.isLt
+  have h : a.val + (p - a.val) = p := by omega
+  rw [h, Nat.mod_self]
+
+private theorem fpSub_eq_zero_iff_eq (p : Nat) [NeZero p] (a b : Fin p) :
+    fpSub p a b = 0 ↔ a = b := by
+  constructor
+  · intro h
+    exact (fpSub_eq_zero_iff p a b).mp (by rw [h]; exact Fin.val_zero p)
+  · rintro rfl
+    exact fpSub_self p a
+
+private theorem fpSub_add_sub (p : Nat) [NeZero p] (a b c d : Fin p) :
+    fpSub p (fpAdd p a b) (fpAdd p c d) = fpAdd p (fpSub p a c) (fpSub p b d) := by
+  apply fpAdd_right_cancel p (z := fpAdd p c d)
+  rw [fpAdd_sub_cancel]
+  calc
+    fpAdd p a b = fpAdd p (fpAdd p (fpSub p a c) c) (fpAdd p (fpSub p b d) d) := by
+      rw [fpAdd_sub_cancel, fpAdd_sub_cancel]
+    _ = fpAdd p (fpSub p a c) (fpAdd p c (fpAdd p (fpSub p b d) d)) := by
+      rw [fpAdd_assoc]
+    _ = fpAdd p (fpSub p a c) (fpAdd p (fpSub p b d) (fpAdd p c d)) := by
+      congr 1
+      rw [← fpAdd_assoc, fpAdd_comm p c (fpSub p b d), fpAdd_assoc]
+    _ = fpAdd p (fpAdd p (fpSub p a c) (fpSub p b d)) (fpAdd p c d) := by
+      rw [← fpAdd_assoc]
+
+private theorem fpSub_add_fpSub_cancel (p : Nat) [NeZero p] (x y z : Fin p) :
+    fpAdd p (fpSub p x y) (fpSub p y z) = fpSub p x z := by
+  apply fpAdd_right_cancel p (z := z)
+  rw [fpAdd_assoc, fpAdd_sub_cancel, fpAdd_sub_cancel, fpAdd_sub_cancel]
+
+private theorem fpAdd_sub_rev_eq_zero (p : Nat) [NeZero p] (a b : Fin p) :
+    fpAdd p (fpSub p b a) (fpSub p a b) = 0 := by
+  rw [fpSub_add_fpSub_cancel, fpSub_self]
+
+private theorem fpMul_comm (p : Nat) [NeZero p] (a b : Fin p) :
+    fpMul p a b = fpMul p b a := by
+  apply Fin.ext
+  simp [fpMul, Nat.mul_comm]
+
+private theorem fpMul_assoc (p : Nat) [NeZero p] (a b c : Fin p) :
+    fpMul p (fpMul p a b) c = fpMul p a (fpMul p b c) := by
+  apply Fin.ext
+  simp only [fpMul]
+  rw [Nat.mod_mul_mod, Nat.mul_mod_mod, Nat.mul_assoc]
+
+private theorem fpMul_zero (p : Nat) [NeZero p] (a : Fin p) :
+    fpMul p a 0 = 0 := by
+  apply Fin.ext
+  simp [fpMul]
+
+private theorem fpZero_mul (p : Nat) [NeZero p] (a : Fin p) :
+    fpMul p 0 a = 0 := by
+  rw [fpMul_comm, fpMul_zero]
+
+private theorem fpMul_add (p : Nat) [NeZero p] (a b c : Fin p) :
+    fpMul p a (fpAdd p b c) = fpAdd p (fpMul p a b) (fpMul p a c) := by
+  apply Fin.ext
+  simp only [fpMul, fpAdd]
+  rw [Nat.mul_mod_mod, Nat.mod_add_mod, Nat.add_mod_mod, Nat.mul_add]
+
+private theorem fpSub_mul (p : Nat) [NeZero p] (a b c : Fin p) :
+    fpMul p (fpSub p a b) c = fpSub p (fpMul p a c) (fpMul p b c) := by
+  rw [fpMul_comm, ← fpMul_sub_distrib, fpMul_comm p c a, fpMul_comm p c b]
+
+/-- Integral domain property modulo any prime `p` on `Nat`:
+    `(a * b) % p = 0 ↔ a % p = 0 ∨ b % p = 0`. -/
+theorem mul_mod_prime_eq_zero_iff {p : Nat} (hp : IsPrime p) (a b : Nat) :
+    (a * b) % p = 0 ↔ a % p = 0 ∨ b % p = 0 := by
+  constructor
+  · intro h
+    have hdvd : p ∣ a * b := Nat.dvd_of_mod_eq_zero h
+    rcases isPrime_dvd_mul hp hdvd with ha | hb
+    · exact Or.inl (Nat.mod_eq_zero_of_dvd ha)
+    · exact Or.inr (Nat.mod_eq_zero_of_dvd hb)
+  · rintro (ha | hb)
+    · rw [Nat.mul_mod, ha, Nat.zero_mul, Nat.zero_mod]
+    · rw [Nat.mul_mod, hb, Nat.mul_zero, Nat.zero_mod]
+
+/-- **Prime Field Integral Domain Lemma**: over any prime field $\mathbb{F}_p$,
+    a product vanishes iff one of its factors vanishes (`fpMul p a b = 0 ↔ a = 0 ∨ b = 0`). -/
+theorem fpMul_eq_zero_iff {p : Nat} [NeZero p] (hp : IsPrime p) (a b : Fin p) :
+    fpMul p a b = 0 ↔ a = 0 ∨ b = 0 := by
+  constructor
+  · intro h
+    have hval : (a.val * b.val) % p = 0 := by
+      have := congrArg Fin.val h
+      simpa [fpMul] using this
+    rcases (mul_mod_prime_eq_zero_iff hp a.val b.val).mp hval with ha | hb
+    · left
+      apply Fin.ext
+      rw [Fin.val_zero, ← Nat.mod_eq_of_lt a.isLt, ha]
+    · right
+      apply Fin.ext
+      rw [Fin.val_zero, ← Nat.mod_eq_of_lt b.isLt, hb]
+  · rintro (rfl | rfl)
+    · exact fpZero_mul p b
+    · exact fpMul_zero p a
+
+/-- Ascending-order polynomial evaluation over $\mathbb{F}_p$:
+    `evalPoly p [c_0, c_1, ..., c_d] x = c_0 + c_1 x + ... + c_d x^d` via Horner's rule. -/
+def evalPoly (p : Nat) [NeZero p] : List (Fin p) → Fin p → Fin p
+  | [], _ => 0
+  | c :: cs, x => fpAdd p c (fpMul p x (evalPoly p cs x))
+
+/-- Synthetic-division quotient `Q(x)` of `P(x) - P(r)` by `(x - r)` in ascending order. -/
+def polyQuot (p : Nat) [NeZero p] (r : Fin p) : List (Fin p) → List (Fin p)
+  | [] => []
+  | [_] => []
+  | _ :: c1 :: rest => evalPoly p (c1 :: rest) r :: polyQuot p r (c1 :: rest)
+
+/-- Exact length of the synthetic-division quotient: `(polyQuot p r cs).length = cs.length - 1`. -/
+theorem polyQuot_length (p : Nat) [NeZero p] (r : Fin p) (cs : List (Fin p)) :
+    (polyQuot p r cs).length = cs.length - 1 := by
+  match cs with
+  | [] => rfl
+  | [_] => rfl
+  | _ :: c1 :: rest =>
+    simp only [polyQuot, List.length_cons]
+    have ih := polyQuot_length p r (c1 :: rest)
+    simp only [List.length_cons] at ih
+    omega
+
+/-- **Synthetic Division / Polynomial Remainder Identity over $\mathbb{F}_p$**:
+    for ANY polynomial `cs` and ANY `r, x : Fin p`,
+    `P(x) - P(r) = (x - r) * Q(x)` where `Q = polyQuot p r cs`. -/
+theorem evalPoly_sub_evalPoly_eq_mul_polyQuot (p : Nat) [NeZero p]
+    (cs : List (Fin p)) (r x : Fin p) :
+    fpSub p (evalPoly p cs x) (evalPoly p cs r) =
+      fpMul p (fpSub p x r) (evalPoly p (polyQuot p r cs) x) := by
+  match cs with
+  | [] =>
+    simp only [evalPoly, polyQuot, fpSub_self, fpMul_zero]
+  | [c0] =>
+    simp only [evalPoly, polyQuot, fpMul_zero, fpAdd_zero, fpSub_self]
+  | c0 :: c1 :: rest =>
+    have ih := evalPoly_sub_evalPoly_eq_mul_polyQuot p (c1 :: rest) r x
+    let A := evalPoly p (c1 :: rest) x
+    let B := evalPoly p (c1 :: rest) r
+    let Q := evalPoly p (polyQuot p r (c1 :: rest)) x
+    show fpSub p (fpAdd p c0 (fpMul p x A)) (fpAdd p c0 (fpMul p r B)) =
+         fpMul p (fpSub p x r) (fpAdd p B (fpMul p x Q))
+    rw [fpSub_add_sub, fpSub_self, fpZero_add]
+    rw [fpMul_add, fpSub_mul]
+    have hterm : fpMul p (fpSub p x r) (fpMul p x Q) =
+                 fpSub p (fpMul p x A) (fpMul p x B) := by
+      calc
+        fpMul p (fpSub p x r) (fpMul p x Q)
+          = fpMul p x (fpMul p (fpSub p x r) Q) := by
+            rw [← fpMul_assoc, fpMul_comm p (fpSub p x r) x, fpMul_assoc]
+        _ = fpMul p x (fpSub p A B) := by
+            rw [← ih]
+        _ = fpSub p (fpMul p x A) (fpMul p x B) := by
+            rw [← fpMul_sub_distrib]
+    rw [hterm, fpAdd_comm, fpSub_add_fpSub_cancel]
+
+private theorem evalPoly_eq_zero_of_all_zero (p : Nat) [NeZero p] (cs : List (Fin p)) (x : Fin p)
+    (hz : ∀ c ∈ cs, c = 0) : evalPoly p cs x = 0 := by
+  induction cs with
+  | nil => rfl
+  | cons c rest ih =>
+    simp only [evalPoly, hz c (List.Mem.head _),
+      ih (fun d hd => hz d (List.Mem.tail _ hd)), fpMul_zero, fpAdd_zero]
+
+private theorem polyQuot_all_zero_imp (p : Nat) [NeZero p] (r : Fin p) :
+    ∀ (c0 : Fin p) (rest : List (Fin p)),
+      (∀ q ∈ polyQuot p r (c0 :: rest), q = 0) →
+      ∀ c ∈ rest, c = 0
+  | _, [], _, _, hc => nomatch hc
+  | _, c1 :: rest, hq, c, hc => by
+    simp only [polyQuot] at hq
+    have hhead : evalPoly p (c1 :: rest) r = 0 := hq _ (List.Mem.head _)
+    have htail : ∀ q ∈ polyQuot p r (c1 :: rest), q = 0 :=
+      fun q hqm => hq q (List.Mem.tail _ hqm)
+    have hrest : ∀ d ∈ rest, d = 0 := polyQuot_all_zero_imp p r c1 rest htail
+    have heval_rest : evalPoly p rest r = 0 := evalPoly_eq_zero_of_all_zero p rest r hrest
+    have hc1 : c1 = 0 := by
+      simp only [evalPoly, heval_rest, fpMul_zero, fpAdd_zero] at hhead
+      exact hhead
+    cases hc with
+    | head => exact hc1
+    | tail _ hm => exact hrest c hm
+
+private theorem polyQuot_exists_ne_zero_of_root (p : Nat) [NeZero p]
+    (cs : List (Fin p)) (r : Fin p)
+    (hnz : ∃ c ∈ cs, c ≠ 0) (hroot : evalPoly p cs r = 0) :
+    ∃ q ∈ polyQuot p r cs, q ≠ 0 := by
+  cases cs with
+  | nil =>
+    rcases hnz with ⟨_, hc, _⟩
+    cases hc
+  | cons c0 rest =>
+    exact Classical.byContradiction fun hno => by
+      have hallq : ∀ q ∈ polyQuot p r (c0 :: rest), q = 0 := fun q hqm =>
+        Classical.byContradiction fun hne => hno ⟨q, hqm, hne⟩
+      have hrest : ∀ c ∈ rest, c = 0 := polyQuot_all_zero_imp p r c0 rest hallq
+      have heval_rest : evalPoly p rest r = 0 := evalPoly_eq_zero_of_all_zero p rest r hrest
+      have hc0 : c0 = 0 := by
+        simp only [evalPoly, heval_rest, fpMul_zero, fpAdd_zero] at hroot
+        exact hroot
+      rcases hnz with ⟨c, hc, hne⟩
+      cases hc with
+      | head => exact hne hc0
+      | tail _ hm => exact hne (hrest c hm)
+
+/-- **Factor Theorem over $\mathbb{F}_p$**: if a nonzero polynomial `cs` vanishes at `r`,
+    there exists a nonzero quotient polynomial `qs` with `qs.length + 1 = cs.length`
+    (hence `qs.length < cs.length`) such that `P(x) = (x - r) * Q(x)` for all `x : Fin p`. -/
+theorem evalPoly_factor_of_root (p : Nat) [NeZero p]
+    (cs : List (Fin p)) (r : Fin p)
+    (hnz : ∃ c ∈ cs, c ≠ 0) (hroot : evalPoly p cs r = 0) :
+    ∃ qs : List (Fin p),
+      qs.length + 1 = cs.length ∧
+      (∃ q ∈ qs, q ≠ 0) ∧
+      ∀ x : Fin p, evalPoly p cs x = fpMul p (fpSub p x r) (evalPoly p qs x) := by
+  refine ⟨polyQuot p r cs, ?_, polyQuot_exists_ne_zero_of_root p cs r hnz hroot, ?_⟩
+  · have hlen := polyQuot_length p r cs
+    have hpos : 0 < cs.length := by
+      cases cs with
+      | nil => rcases hnz with ⟨_, hc, _⟩; cases hc
+      | cons _ _ => exact Nat.succ_pos _
+    omega
+  · intro x
+    have hsub := evalPoly_sub_evalPoly_eq_mul_polyQuot p cs r x
+    rw [hroot, fpSub_zero] at hsub
+    exact hsub
+
+private theorem poly_roots_nodup_le_aux {p : Nat} [NeZero p] (hp : IsPrime p) :
+    ∀ (n : Nat) (cs roots : List (Fin p)),
+      cs.length = n →
+      (∃ c ∈ cs, c ≠ 0) →
+      roots.Nodup →
+      (∀ r ∈ roots, evalPoly p cs r = 0) →
+      roots.length ≤ n - 1
+  | 0, cs, _, hlen, hnz, _, _ => by
+    cases cs with
+    | nil => rcases hnz with ⟨_, hc, _⟩; cases hc
+    | cons _ _ => simp at hlen
+  | k + 1, cs, roots, hlen, hnz, hnodup, hroots => by
+    cases roots with
+    | nil => exact Nat.zero_le _
+    | cons r rs =>
+      have hr0 : evalPoly p cs r = 0 := hroots r (List.Mem.head _)
+      rcases evalPoly_factor_of_root p cs r hnz hr0 with ⟨qs, hqlen, hqnz, hqfac⟩
+      have hqk : qs.length = k := by omega
+      have hqpos : 0 < qs.length := by
+        cases qs with
+        | nil => rcases hqnz with ⟨_, hc, _⟩; cases hc
+        | cons _ _ => exact Nat.succ_pos _
+      rw [List.nodup_cons] at hnodup
+      rcases hnodup with ⟨hr_not_mem, hrs_nodup⟩
+      have hqroots : ∀ x ∈ rs, evalPoly p qs x = 0 := by
+        intro x hxm
+        have hx0 : evalPoly p cs x = 0 := hroots x (List.Mem.tail _ hxm)
+        rw [hqfac x] at hx0
+        rcases (fpMul_eq_zero_iff hp (fpSub p x r) (evalPoly p qs x)).mp hx0 with hxr | hqx
+        · exfalso
+          have heq : x = r := (fpSub_eq_zero_iff_eq p x r).mp hxr
+          subst heq
+          exact hr_not_mem hxm
+        · exact hqx
+      have ih := poly_roots_nodup_le_aux hp k qs rs hqk hqnz hrs_nodup hqroots
+      simp only [List.length_cons]
+      omega
+
+/-- **Lagrange / 1D Schwartz–Zippel Root-Count Bound over $\mathbb{F}_p$**:
+    over any prime field $\mathbb{F}_p$ (arbitrarily large, including `P61 = 2^61 - 1`),
+    any nonzero polynomial `cs` of length `d + 1` (degree `≤ d`) has at most `d = cs.length - 1`
+    distinct roots (`roots.Nodup → roots.length ≤ cs.length - 1`). -/
+theorem poly_roots_nodup_le {p : Nat} [NeZero p] (hp : IsPrime p)
+    (cs : List (Fin p)) (hnz : ∃ c ∈ cs, c ≠ 0)
+    (roots : List (Fin p)) (hnodup : roots.Nodup)
+    (hroots : ∀ r ∈ roots, evalPoly p cs r = 0) :
+    roots.length ≤ cs.length - 1 :=
+  poly_roots_nodup_le_aux hp cs.length cs roots rfl hnz hnodup hroots
+
+/-- Coefficient-wise polynomial subtraction over $\mathbb{F}_p$ in ascending order. -/
+def polySub (p : Nat) [NeZero p] : List (Fin p) → List (Fin p) → List (Fin p)
+  | [], [] => []
+  | a :: as, [] => a :: as
+  | [], b :: bs => fpSub p 0 b :: polySub p [] bs
+  | a :: as, b :: bs => fpSub p a b :: polySub p as bs
+
+/-- Evaluation homomorphism for polynomial subtraction over $\mathbb{F}_p$. -/
+theorem evalPoly_polySub (p : Nat) [NeZero p] (as bs : List (Fin p)) (x : Fin p) :
+    evalPoly p (polySub p as bs) x = fpSub p (evalPoly p as x) (evalPoly p bs x) := by
+  induction as generalizing bs with
+  | nil =>
+    induction bs with
+    | nil =>
+      simp only [polySub, evalPoly, fpSub_self]
+    | cons b bs ihb =>
+      simp only [polySub, evalPoly, ihb]
+      rw [← fpMul_sub_distrib, fpMul_zero, ← fpSub_add_sub, fpAdd_zero]
+  | cons a as iha =>
+    cases bs with
+    | nil =>
+      simp only [polySub, evalPoly, fpSub_zero]
+    | cons b bs =>
+      simp only [polySub, evalPoly, iha bs]
+      rw [← fpMul_sub_distrib, ← fpSub_add_sub]
+
+/-- Length of a subtracted polynomial: `(polySub p as bs).length = max as.length bs.length`. -/
+theorem polySub_length (p : Nat) [NeZero p] (as bs : List (Fin p)) :
+    (polySub p as bs).length = max as.length bs.length := by
+  induction as generalizing bs with
+  | nil =>
+    induction bs with
+    | nil => simp [polySub]
+    | cons b bs ihb =>
+      simp only [polySub, List.length_cons, List.length_nil, ihb]
+      omega
+  | cons a as iha =>
+    cases bs with
+    | nil => simp [polySub]
+    | cons b bs =>
+      simp only [polySub, List.length_cons, iha bs]
+      omega
+
+private theorem polySub_exists_ne_zero_of_ne (p : Nat) [NeZero p] :
+    ∀ (as bs : List (Fin p)), as.length = bs.length → as ≠ bs →
+      ∃ c ∈ polySub p as bs, c ≠ 0
+  | [], [], _, hne => absurd rfl hne
+  | [], _ :: _, hlen, _ => by simp at hlen
+  | _ :: _, [], hlen, _ => by simp at hlen
+  | a :: as, b :: bs, hlen, hne => by
+    by_cases hab : a = b
+    · subst hab
+      have hne' : as ≠ bs := fun h => hne (by rw [h])
+      have hlen' : as.length = bs.length := by simpa using hlen
+      rcases polySub_exists_ne_zero_of_ne p as bs hlen' hne' with ⟨c, hc, hcnz⟩
+      exact ⟨c, List.Mem.tail _ hc, hcnz⟩
+    · refine ⟨fpSub p a b, List.Mem.head _, ?_⟩
+      intro h0
+      exact hab ((fpSub_eq_zero_iff_eq p a b).mp h0)
+
+private theorem wcPolyHash_mod_eq_evalPoly_rev (p : Nat) [NeZero p] (k1 : Fin p)
+    (rev : List (Fin p)) :
+    wcPolyHash p k1 rev.reverse % p = (evalPoly p (0 :: rev) k1).val := by
+  induction rev with
+  | nil =>
+    simp only [List.reverse_nil, wcPolyHash, List.foldl, evalPoly, fpMul_zero, fpAdd_zero,
+      Fin.val_zero, Nat.zero_mod]
+  | cons m rs ih =>
+    have hfold : wcPolyHash p k1 (rs.reverse ++ [m]) =
+        (((wcPolyHash p k1 rs.reverse + m.val) % p) * k1.val) % p := by
+      unfold wcPolyHash
+      rw [List.foldl_append]
+      rfl
+    have heval : evalPoly p (0 :: m :: rs) k1 =
+        fpMul p (fpAdd p (evalPoly p (0 :: rs) k1) m) k1 := by
+      simp only [evalPoly, fpZero_add]
+      rw [fpAdd_comm p m, fpMul_comm p k1]
+    rw [List.reverse_cons, hfold, Nat.mod_mod, heval]
+    simp only [fpMul, fpAdd]
+    rw [← ih, Nat.mod_add_mod]
+
+/-- Exact alignment between the Horner loop `wcPolyHash` (matching `firmware/src/lib.rs`)
+    and ascending-order polynomial evaluation `evalPoly p (0 :: blocks.reverse) k1`. -/
+theorem wcPolyHash_mod_eq_evalPoly (p : Nat) [NeZero p] (k1 : Fin p) (blocks : List (Fin p)) :
+    wcPolyHash p k1 blocks % p = (evalPoly p (0 :: blocks.reverse) k1).val := by
+  have h := wcPolyHash_mod_eq_evalPoly_rev p k1 blocks.reverse
+  rwa [List.reverse_reverse] at h
+
+/-- Exact polynomial form of the multi-block Wegman–Carter MAC:
+    `wcPolyMac p k1 k2 blocks = evalPoly p (k2 :: blocks.reverse) k1`. -/
+theorem wcPolyMac_eq_evalPoly (p : Nat) [NeZero p] (k1 k2 : Fin p) (blocks : List (Fin p)) :
+    wcPolyMac p k1 k2 blocks = evalPoly p (k2 :: blocks.reverse) k1 := by
+  apply Fin.ext
+  have hhash := wcPolyHash_mod_eq_evalPoly p k1 blocks
+  simp only [wcPolyMac]
+  rw [← Nat.mod_add_mod, hhash]
+  have h0 : evalPoly p (0 :: blocks.reverse) k1 = fpMul p k1 (evalPoly p blocks.reverse k1) := by
+    simp only [evalPoly, fpZero_add]
+  rw [h0]
+  simp only [evalPoly, fpAdd, Nat.add_comm]
+
+private theorem wcPolyMac_diffPoly_root (p : Nat) [NeZero p]
+    (k1 k2 : Fin p) (b1 b2 : List (Fin p)) (t1 t2 : Fin p)
+    (h1 : wcPolyMac p k1 k2 b1 = t1) (h2 : wcPolyMac p k1 k2 b2 = t2) :
+    evalPoly p (fpSub p t2 t1 :: polySub p b1.reverse b2.reverse) k1 = 0 := by
+  rw [wcPolyMac_eq_evalPoly] at h1 h2
+  have hsub : fpSub p t1 t2 =
+      fpMul p k1 (fpSub p (evalPoly p b1.reverse k1) (evalPoly p b2.reverse k1)) := by
+    rw [← h1, ← h2]
+    simp only [evalPoly]
+    rw [fpSub_add_sub, fpSub_self, fpZero_add, fpMul_sub_distrib]
+  simp only [evalPoly, evalPoly_polySub, ← hsub, fpAdd_sub_rev_eq_zero]
+
+private theorem nodup_map_of_injOn {α β : Type _} {f : α → β} {l : List α}
+    (hnd : l.Nodup) (hinj : ∀ a ∈ l, ∀ b ∈ l, f a = f b → a = b) :
+    (l.map f).Nodup := by
+  induction l with
+  | nil => simp
+  | cons x xs ih =>
+    rw [List.nodup_cons] at hnd
+    rcases hnd with ⟨hx_not_mem, hxs_nd⟩
+    simp only [List.map_cons, List.nodup_cons]
+    refine ⟨?_, ih hxs_nd (fun a ha b hb => hinj a (List.Mem.tail _ ha) b (List.Mem.tail _ hb))⟩
+    intro hmem
+    rw [List.mem_map] at hmem
+    rcases hmem with ⟨y, hy_mem, hfy⟩
+    have hxy : x = y := hinj x (List.Mem.head _) y (List.Mem.tail _ hy_mem) hfy.symm
+    subst hxy
+    exact hx_not_mem hy_mem
+
+private theorem wcPolyMac_forgery_keys_le_of_diff_ne_zero (p : Nat) [NeZero p] (hp : IsPrime p)
+    (b1 b2 : List (Fin p)) (t1 t2 : Fin p)
+    (hnz : ∃ c ∈ polySub p b1.reverse b2.reverse, c ≠ 0)
+    (kps : List (Fin p × Fin p)) (hnodup : kps.Nodup)
+    (hmatch : ∀ kp ∈ kps, wcPolyMac p kp.1 kp.2 b1 = t1 ∧ wcPolyMac p kp.1 kp.2 b2 = t2) :
+    kps.length ≤ max b1.length b2.length := by
+  let diffPoly : List (Fin p) := fpSub p t2 t1 :: polySub p b1.reverse b2.reverse
+  have hdiff_nz : ∃ c ∈ diffPoly, c ≠ 0 := by
+    rcases hnz with ⟨c, hc, hcnz⟩
+    exact ⟨c, List.Mem.tail _ hc, hcnz⟩
+  have hfst_nd : (kps.map Prod.fst).Nodup := by
+    apply nodup_map_of_injOn hnodup
+    rintro ⟨k1, k2⟩ ha ⟨k1', k2'⟩ hb hfst
+    simp only at hfst
+    subst hfst
+    have h1a := (hmatch (k1, k2) ha).1
+    have h1b := (hmatch (k1, k2') hb).1
+    rcases wcPolyMac_single_uniform p k1 b1 t1 with ⟨k2Star, _, huniq⟩
+    have hk2 : k2 = k2Star := huniq k2 h1a
+    have hk2' : k2' = k2Star := huniq k2' h1b
+    rw [hk2, hk2']
+  have hroots : ∀ k1 ∈ kps.map Prod.fst, evalPoly p diffPoly k1 = 0 := by
+    intro k1 hk1
+    rw [List.mem_map] at hk1
+    rcases hk1 with ⟨⟨k1', k2'⟩, hmem, hfst⟩
+    simp only at hfst
+    subst hfst
+    rcases hmatch (k1', k2') hmem with ⟨h1, h2⟩
+    exact wcPolyMac_diffPoly_root p k1' k2' b1 b2 t1 t2 h1 h2
+  have hbound := poly_roots_nodup_le hp diffPoly hdiff_nz (kps.map Prod.fst) hfst_nd hroots
+  have hlen : diffPoly.length = max b1.length b2.length + 1 := by
+    simp only [diffPoly, List.length_cons, polySub_length, List.length_reverse]
+  rw [List.length_map, hlen] at hbound
+  omega
+
+/-- Concrete Stage-1 multi-block Wegman–Carter polynomial MAC over $\mathbb{F}_{2^{61}-1}$,
+    matching `wc_mac_poly` in `firmware/src/lib.rs`. -/
+def wcPolyMac61 (k1 k2 : Fin P61) (blocks : List (Fin P61)) : Fin P61 :=
+  wcPolyMac P61 k1 k2 blocks
+
+/-- **Multi-Block Wegman–Carter Polynomial Forgery Bound over $\mathbb{F}_p$**:
+    For ANY prime `p`, ANY two distinct same-length messages `m1 m2 : List (Fin p)`
+    (`m1.length = m2.length`, `m1 ≠ m2`), ANY target tags `t1 t2 : Fin p`, and ANY
+    duplicate-free list of candidate key pairs `kps : List (Fin p × Fin p)`,
+    at most `m1.length` key pairs simultaneously map `m1 ↦ t1` and `m2 ↦ t2`.
+    Consequence: given a valid tag `(m1, t1)` (leaving `p` equiprobable keys by
+    `wcPolyMac_single_uniform`), an unbounded `P = NP` / `P = BQP` adversary has
+    forgery probability at most `m1.length / p` on any fresh same-length message `m2`. -/
+theorem wcPolyMac_forgery_keys_le (p : Nat) [NeZero p] (hp : IsPrime p)
+    (m1 m2 : List (Fin p)) (hlen : m1.length = m2.length) (hne : m1 ≠ m2)
+    (t1 t2 : Fin p) (kps : List (Fin p × Fin p)) (hnodup : kps.Nodup)
+    (hmatch : ∀ kp ∈ kps, wcPolyMac p kp.1 kp.2 m1 = t1 ∧ wcPolyMac p kp.1 kp.2 m2 = t2) :
+    kps.length ≤ m1.length := by
+  have hrev_len : m1.reverse.length = m2.reverse.length := by
+    simp [hlen]
+  have hrev_ne : m1.reverse ≠ m2.reverse := fun h => by
+    apply hne
+    have := congrArg List.reverse h
+    simpa using this
+  have hnz := polySub_exists_ne_zero_of_ne p m1.reverse m2.reverse hrev_len hrev_ne
+  have hle := wcPolyMac_forgery_keys_le_of_diff_ne_zero p hp m1 m2 t1 t2 hnz kps hnodup hmatch
+  omega
+
+/-- **Concrete Stage-1 Multi-Block Wegman–Carter Forgery Bound over $\mathbb{F}_{2^{61}-1}$**:
+    Discharged with zero unproven assumptions via the kernel Pocklington proof `p61_prime`.
+    For any `d`-block distinct same-length messages, forgery probability is at most
+    `d / (2^61 - 1)` against ANY unbounded `P = NP` or `P = BQP` adversary. -/
+theorem wcPolyMac61_forgery_keys_le
+    (m1 m2 : List (Fin P61)) (hlen : m1.length = m2.length) (hne : m1 ≠ m2)
+    (t1 t2 : Fin P61) (kps : List (Fin P61 × Fin P61)) (hnodup : kps.Nodup)
+    (hmatch : ∀ kp ∈ kps, wcPolyMac61 kp.1 kp.2 m1 = t1 ∧ wcPolyMac61 kp.1 kp.2 m2 = t2) :
+    kps.length ≤ m1.length :=
+  wcPolyMac_forgery_keys_le P61 p61_prime m1 m2 hlen hne t1 t2 kps hnodup hmatch
+
+/-- Length-padded domain-separated block encoding: appends `blocks.length mod p` as the
+    final block (Merkle–Damgård / GHASH length strengthening), preventing leading-zero
+    collisions across messages of different lengths. -/
+def wcLenPad (p : Nat) [NeZero p] (blocks : List (Fin p)) : List (Fin p) :=
+  blocks ++ [⟨blocks.length % p, Nat.mod_lt _ (neZero_pos p)⟩]
+
+/-- Length-padded domain-separated Wegman–Carter polynomial MAC over $\mathbb{F}_p$. -/
+def wcPolyMacLen (p : Nat) [NeZero p] (k1 k2 : Fin p) (blocks : List (Fin p)) : Fin p :=
+  wcPolyMac p k1 k2 (wcLenPad p blocks)
+
+/-- Concrete Stage-1 length-padded Wegman–Carter polynomial MAC over $\mathbb{F}_{2^{61}-1}$. -/
+def wcPolyMacLen61 (k1 k2 : Fin P61) (blocks : List (Fin P61)) : Fin P61 :=
+  wcPolyMacLen P61 k1 k2 blocks
+
+/-- Single-tag uniformity for the length-padded Wegman–Carter polynomial MAC. -/
+theorem wcPolyMacLen_single_uniform (p : Nat) [NeZero p] (k1 : Fin p)
+    (blocks : List (Fin p)) (t : Fin p) :
+    ∃ k2 : Fin p, wcPolyMacLen p k1 k2 blocks = t ∧
+      ∀ k2' : Fin p, wcPolyMacLen p k1 k2' blocks = t → k2' = k2 :=
+  wcPolyMac_single_uniform p k1 (wcLenPad p blocks) t
+
+/-- **Variable-Length Domain-Separated Wegman–Carter Forgery Bound over $\mathbb{F}_p$**:
+    For ANY prime `p`, ANY two distinct messages `m1 ≠ m2 : List (Fin p)` of possibly
+    DIFFERENT lengths (`m1.length < p`, `m2.length < p`), ANY tags `t1 t2 : Fin p`, and
+    ANY duplicate-free list of candidate key pairs `kps : List (Fin p × Fin p)`,
+    at most `max m1.length m2.length + 1` key pairs simultaneously authenticate both
+    `(m1, t1)` and `(m2, t2)` under `wcPolyMacLen`. -/
+theorem wcPolyMacLen_forgery_keys_le (p : Nat) [NeZero p] (hp : IsPrime p)
+    (m1 m2 : List (Fin p)) (h1lt : m1.length < p) (h2lt : m2.length < p) (hne : m1 ≠ m2)
+    (t1 t2 : Fin p) (kps : List (Fin p × Fin p)) (hnodup : kps.Nodup)
+    (hmatch : ∀ kp ∈ kps, wcPolyMacLen p kp.1 kp.2 m1 = t1 ∧ wcPolyMacLen p kp.1 kp.2 m2 = t2) :
+    kps.length ≤ max m1.length m2.length + 1 := by
+  let len1 : Fin p := ⟨m1.length % p, Nat.mod_lt _ (neZero_pos p)⟩
+  let len2 : Fin p := ⟨m2.length % p, Nat.mod_lt _ (neZero_pos p)⟩
+  have hrev1 : (wcLenPad p m1).reverse = len1 :: m1.reverse := by
+    simp [wcLenPad, len1]
+  have hrev2 : (wcLenPad p m2).reverse = len2 :: m2.reverse := by
+    simp [wcLenPad, len2]
+  have hnz : ∃ c ∈ polySub p (wcLenPad p m1).reverse (wcLenPad p m2).reverse, c ≠ 0 := by
+    rw [hrev1, hrev2]
+    simp only [polySub]
+    by_cases hlen : m1.length = m2.length
+    · have hrev_len : m1.reverse.length = m2.reverse.length := by simp [hlen]
+      have hrev_ne : m1.reverse ≠ m2.reverse := fun h => by
+        apply hne
+        have := congrArg List.reverse h
+        simpa using this
+      rcases polySub_exists_ne_zero_of_ne p m1.reverse m2.reverse hrev_len hrev_ne with ⟨c, hc, hcnz⟩
+      exact ⟨c, List.Mem.tail _ hc, hcnz⟩
+    · refine ⟨fpSub p len1 len2, List.Mem.head _, ?_⟩
+      intro h0
+      have hlen_eq : len1 = len2 := (fpSub_eq_zero_iff_eq p len1 len2).mp h0
+      have hval_eq : m1.length % p = m2.length % p := congrArg Fin.val hlen_eq
+      rw [Nat.mod_eq_of_lt h1lt, Nat.mod_eq_of_lt h2lt] at hval_eq
+      exact hlen hval_eq
+  have hle := wcPolyMac_forgery_keys_le_of_diff_ne_zero p hp
+    (wcLenPad p m1) (wcLenPad p m2) t1 t2 hnz kps hnodup hmatch
+  have hpad1 : (wcLenPad p m1).length = m1.length + 1 := by simp [wcLenPad]
+  have hpad2 : (wcLenPad p m2).length = m2.length + 1 := by simp [wcLenPad]
+  rw [hpad1, hpad2] at hle
+  omega
+
+/-- **Concrete Stage-1 Variable-Length Wegman–Carter Forgery Bound over $\mathbb{F}_{2^{61}-1}$**:
+    Discharged with zero unproven assumptions via `p61_prime`. For ANY two distinct messages
+    `m1 ≠ m2` of lengths `< 2^61 - 1`, unconditional forgery probability is at most
+    `(max m1.length m2.length + 1) / (2^61 - 1)`. -/
+theorem wcPolyMacLen61_forgery_keys_le
+    (m1 m2 : List (Fin P61)) (h1lt : m1.length < P61) (h2lt : m2.length < P61) (hne : m1 ≠ m2)
+    (t1 t2 : Fin P61) (kps : List (Fin P61 × Fin P61)) (hnodup : kps.Nodup)
+    (hmatch : ∀ kp ∈ kps, wcPolyMacLen61 kp.1 kp.2 m1 = t1 ∧ wcPolyMacLen61 kp.1 kp.2 m2 = t2) :
+    kps.length ≤ max m1.length m2.length + 1 :=
+  wcPolyMacLen_forgery_keys_le P61 p61_prime m1 m2 h1lt h2lt hne t1 t2 kps hnodup hmatch
+
 end LeanOS.ItsCrypto

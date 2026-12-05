@@ -1,4 +1,4 @@
-name: CI — Lean 4 Stage-1 Proofs, Rust Firmware & QEMU virt RISC-V Verification
+name: CI — Lean 4 Stage-2 Proofs, Rust Firmware & QEMU virt RISC-V Verification
 
 on:
   push:
@@ -24,16 +24,18 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify all 4 LeanOS modules & enforce strict axiom gate (0 sorryAx, 0 ofReduceBool, 0 custom axioms)
+      - name: Verify all 6 LeanOS modules & enforce strict axiom gate (0 sorryAx, 0 ofReduceBool, 0 custom axioms)
         run: |
-          lake build LeanOS.Rv64Isa LeanOS.BootProof LeanOS.SecurityProof LeanOS.ItsCrypto
+          lake build LeanOS.Rv64Isa LeanOS.BootProof LeanOS.SecurityProof LeanOS.ItsCrypto LeanOS.Sv39Mmu LeanOS.Microkernel
           cat > /tmp/ci_axioms.lean <<'EOF'
           import LeanOS.Rv64Isa
           import LeanOS.BootProof
           import LeanOS.SecurityProof
           import LeanOS.ItsCrypto
+          import LeanOS.Sv39Mmu
+          import LeanOS.Microkernel
 
-          -- LeanOS.Rv64Isa
+          -- LeanOS.Rv64Isa (10)
           #print axioms LeanOS.Rv64.readReg_x0_zero
           #print axioms LeanOS.Rv64.readRegSecure_x0_zero
           #print axioms LeanOS.Rv64.lui_uart_base_bv
@@ -45,7 +47,7 @@ jobs:
           #print axioms LeanOS.Rv64.stage1_napot2_iff
           #print axioms LeanOS.Rv64.stage1_napot3_iff
 
-          -- LeanOS.BootProof (Phase 1 + Stage 1)
+          -- LeanOS.BootProof (13)
           #print axioms LeanOS.BootProof.baseline_boots_ok
           #print axioms LeanOS.BootProof.superopt_boots_ok
           #print axioms LeanOS.BootProof.superopt_equiv_baseline
@@ -60,7 +62,7 @@ jobs:
           #print axioms LeanOS.BootProof.csrrc_mstatus_pmpcfg_reuse_bv
           #print axioms LeanOS.BootProof.pmpaddr_step_400_bv
 
-          -- LeanOS.SecurityProof (P=NP & P=BQP invariant hardware isolation)
+          -- LeanOS.SecurityProof (16)
           #print axioms LeanOS.SecurityProof.stage1_pmp2_locked
           #print axioms LeanOS.SecurityProof.stage1_pmp3_locked
           #print axioms LeanOS.SecurityProof.writePmpCfg0Locked_preserves_locked
@@ -78,7 +80,7 @@ jobs:
           #print axioms LeanOS.SecurityProof.umode_secret_noninterference
           #print axioms LeanOS.SecurityProof.nonvacuous_stage1_noninterference_witness
 
-          -- LeanOS.ItsCrypto (Information-theoretic OTP + P61 primality + Wegman-Carter MAC)
+          -- LeanOS.ItsCrypto (28: 13 Stage-1 + 15 Stage-2 multi-block polynomial forgery bounds)
           #print axioms LeanOS.ItsCrypto.otp_involutive
           #print axioms LeanOS.ItsCrypto.otp_bijective
           #print axioms LeanOS.ItsCrypto.otp_unique_key
@@ -92,6 +94,54 @@ jobs:
           #print axioms LeanOS.ItsCrypto.wcMac61_universal_unique_key
           #print axioms LeanOS.ItsCrypto.wcPolyMac_single_eq_wcMac
           #print axioms LeanOS.ItsCrypto.wcPolyMac_single_uniform
+          #print axioms LeanOS.ItsCrypto.mul_mod_prime_eq_zero_iff
+          #print axioms LeanOS.ItsCrypto.fpMul_eq_zero_iff
+          #print axioms LeanOS.ItsCrypto.polyQuot_length
+          #print axioms LeanOS.ItsCrypto.evalPoly_sub_evalPoly_eq_mul_polyQuot
+          #print axioms LeanOS.ItsCrypto.evalPoly_factor_of_root
+          #print axioms LeanOS.ItsCrypto.poly_roots_nodup_le
+          #print axioms LeanOS.ItsCrypto.evalPoly_polySub
+          #print axioms LeanOS.ItsCrypto.polySub_length
+          #print axioms LeanOS.ItsCrypto.wcPolyHash_mod_eq_evalPoly
+          #print axioms LeanOS.ItsCrypto.wcPolyMac_eq_evalPoly
+          #print axioms LeanOS.ItsCrypto.wcPolyMac_forgery_keys_le
+          #print axioms LeanOS.ItsCrypto.wcPolyMac61_forgery_keys_le
+          #print axioms LeanOS.ItsCrypto.wcPolyMacLen_single_uniform
+          #print axioms LeanOS.ItsCrypto.wcPolyMacLen_forgery_keys_le
+          #print axioms LeanOS.ItsCrypto.wcPolyMacLen61_forgery_keys_le
+
+          -- LeanOS.Sv39Mmu (15 headline theorems)
+          #print axioms LeanOS.Sv39Mmu.sv39_noncanonical_va_faults
+          #print axioms LeanOS.Sv39Mmu.sv39_reserved_rw_faults
+          #print axioms LeanOS.Sv39Mmu.sv39_umode_supervisor_page_denied
+          #print axioms LeanOS.Sv39Mmu.sv39_smode_user_exec_denied
+          #print axioms LeanOS.Sv39Mmu.sv39_smode_user_data_denied_without_sum
+          #print axioms LeanOS.Sv39Mmu.sv39_wx_enforced
+          #print axioms LeanOS.Sv39Mmu.sv39_wx_enforced_pmp_defense_in_depth
+          #print axioms LeanOS.Sv39Mmu.sv39_vault_unmapped_pmp_layered
+          #print axioms LeanOS.Sv39Mmu.sv39_vault_unmapped_stage2b_pmp_layered
+          #print axioms LeanOS.Sv39Mmu.sv39_disjoint_pt_isolation
+          #print axioms LeanOS.Sv39Mmu.tlb_coherent_after_sfence_all
+          #print axioms LeanOS.Sv39Mmu.sfence_asid_preserves_other_asids
+          #print axioms LeanOS.Sv39Mmu.tlb_hit_agrees_with_sv39Walk
+          #print axioms LeanOS.Sv39Mmu.sv39_concrete_walk_witness
+          #print axioms LeanOS.Sv39Mmu.sv39_stage1_nonvacuous_witness
+
+          -- LeanOS.Microkernel (14: Stage-2 ECALL round-trip noninterference, 2-domain IPC & Stage-2 ROMs)
+          #print axioms LeanOS.Microkernel.ecall_entry_preserves_pmp_and_vault
+          #print axioms LeanOS.Microkernel.cap_uart_enforcement
+          #print axioms LeanOS.Microkernel.otp_seal_zeroizes_and_preserves_other_vault
+          #print axioms LeanOS.Microkernel.roundtrip_ecall_noninterference
+          #print axioms LeanOS.Microkernel.roundtrip_ecall_noninterference_obs
+          #print axioms LeanOS.Microkernel.ctxSwitchScrub_allRegsZero
+          #print axioms LeanOS.Microkernel.two_domain_no_cap_noninterference
+          #print axioms LeanOS.Microkernel.two_domain_ipc_isolation
+          #print axioms LeanOS.Microkernel.verifyMicrokernelTrace_state
+          #print axioms LeanOS.Microkernel.microkernel_baseline_boots_ok
+          #print axioms LeanOS.Microkernel.microkernel_superopt_boots_ok
+          #print axioms LeanOS.Microkernel.microkernel_superopt_equiv_baseline
+          #print axioms LeanOS.Microkernel.microkernel_superopt_strictly_faster
+          #print axioms LeanOS.Microkernel.nonvacuous_roundtrip_ecall_witness
           EOF
           OUT=$(lake env lean /tmp/ci_axioms.lean)
           echo "$OUT"
@@ -100,20 +150,22 @@ jobs:
           allowed = {"propext", "Classical.choice", "Quot.sound"}
           text = os.environ["CI_AXIOMS_OUT"]
           blocks = re.findall(r"'([^']+)' depends on axioms: \[([^\]]*)\]", text, re.S)
-          assert len(blocks) == 52, f"Expected 52 axiom blocks, got {len(blocks)}"
+          assert len(blocks) == 96, f"Expected 96 axiom blocks, got {len(blocks)}"
           for name, raw in blocks:
               axs = [a.strip() for a in raw.split(",") if a.strip()]
               bad = [a for a in axs if a not in allowed]
               if bad:
                   raise SystemExit(f"DISALLOWED AXIOM(S) in {name}: {bad}")
-          print(f"Axiom gate PASSED: {len(blocks)}/52 theorems strictly within {sorted(allowed)}")
+          print(f"Axiom gate PASSED: {len(blocks)}/96 theorems strictly within {sorted(allowed)}")
           PY
 
-      - name: Test #![no_std] Rust firmware crate
+      - name: Test #![no_std] Rust firmware crate (default + aeneas feature)
         working-directory: firmware
-        run: cargo test
+        run: |
+          cargo test
+          cargo test --features aeneas
 
-      - name: Install QEMU RISC-V and verify byte-identical boot of all 4 ROMs
+      - name: Install QEMU RISC-V and verify byte-identical boot of all 6 ROMs
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-riscv || sudo apt-get install -y -qq qemu-system-misc
@@ -128,6 +180,11 @@ jobs:
             OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" | tr -d '\r\n' || true)
             echo "${rom}: [${OUT}]"
             test "$OUT" = "PMP_OK"
+          done
+          for rom in boot_microkernel boot_microkernel_superopt; do
+            OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" | tr -d '\r\n' || true)
+            echo "${rom}: [${OUT}]"
+            test "$OUT" = "SYS_OK"
           done
 
       - name: Run autonomous bv_decide superopt loop & sync live to physproof.thisness.us

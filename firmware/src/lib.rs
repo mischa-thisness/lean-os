@@ -220,6 +220,7 @@ pub fn otp_xor_slice_zeroize(msg: &mut [u8], key: &mut [u8]) -> usize {
     while i < n {
         msg[i] ^= key[i];
         key[i] = 0;
+        #[cfg(not(feature = "aeneas"))]
         core::hint::black_box(key[i]);
         i += 1;
     }
@@ -262,6 +263,101 @@ pub fn wc_mac_poly(k1: u64, k2: u64, blocks: &[u64]) -> u64 {
 /// Verify a Wegman-Carter polynomial MAC tag over `F_{2^61 - 1}`.
 pub fn wc_verify_poly(k1: u64, k2: u64, blocks: &[u64], expected_tag: u64) -> bool {
     wc_mac_poly(k1, k2, blocks) == expected_tag
+}
+
+// ============================================================================
+// Stage-2 Verified Microkernel Capabilities, ECALL Dispatch & Sv39 PTE Guards
+// ============================================================================
+
+/// Stage-2 domain capability bitflags (stored in PMP1 M-mode Vault `0x8000_1010`).
+pub const CAP_UART_PUTC: u8 = 0x01;
+pub const CAP_OTP_SEAL: u8 = 0x02;
+pub const CAP_IPC_SEND: u8 = 0x04;
+
+/// Stage-2 RISC-V `ECALL` syscall ABI numbers (`a7`).
+pub const SYS_UART_PUTC: u64 = 1;
+pub const SYS_OTP_SEAL: u64 = 2;
+pub const SYS_IPC_SEND: u64 = 3;
+
+/// Stage-2 default Domain-0 capability mask (`CAP_UART_PUTC | CAP_OTP_SEAL = 0x03`).
+pub const STAGE2_DEFAULT_CAPS: u8 = CAP_UART_PUTC | CAP_OTP_SEAL;
+
+/// Returns `true` iff capability bitmask `caps` grants all bits in `required`.
+pub fn cap_allows(caps: u8, required: u8) -> bool {
+    (caps & required) == required
+}
+
+/// Map a Stage-2 `ECALL` syscall number (`a7`) to its required capability bitmask (`0xFF` = invalid).
+pub fn syscall_required_cap(syscall_id: u64) -> u8 {
+    if syscall_id == SYS_UART_PUTC {
+        CAP_UART_PUTC
+    } else if syscall_id == SYS_OTP_SEAL {
+        CAP_OTP_SEAL
+    } else if syscall_id == SYS_IPC_SEND {
+        CAP_IPC_SEND
+    } else {
+        0xFF
+    }
+}
+
+/// Returns `true` iff domain capability bitmask `caps` authorizes `syscall_id`.
+pub fn syscall_authorized(caps: u8, syscall_id: u64) -> bool {
+    let req = syscall_required_cap(syscall_id);
+    if req == 0xFF {
+        false
+    } else {
+        cap_allows(caps, req)
+    }
+}
+
+/// Single-byte sealed-vault OTP operation matching the Stage-2 `SYS_OTP_SEAL` handler.
+/// Returns `(sealed_byte, zeroized_key_slot)` where the returned key slot is unconditionally `0`.
+pub fn vault_otp_seal_byte(msg_byte: u8, key_byte: u8) -> (u8, u8) {
+    (msg_byte ^ key_byte, 0u8)
+}
+
+/// RISC-V Sv39 PTE flag bitmasks (Privileged Spec v1.12 §4.3.1).
+pub const SV39_PTE_V: u64 = 0x01;
+pub const SV39_PTE_R: u64 = 0x02;
+pub const SV39_PTE_W: u64 = 0x04;
+pub const SV39_PTE_X: u64 = 0x08;
+pub const SV39_PTE_U: u64 = 0x10;
+
+/// Returns `true` iff an Sv39 PTE is a valid, non-reserved leaf entry (`V=1`, not `R=0 && W=1`, `R || X`).
+pub fn sv39_pte_is_valid_leaf(pte: u64) -> bool {
+    let v = (pte & SV39_PTE_V) != 0;
+    let r = (pte & SV39_PTE_R) != 0;
+    let w = (pte & SV39_PTE_W) != 0;
+    let x = (pte & SV39_PTE_X) != 0;
+    v && !(w && !r) && (r || x)
+}
+
+/// Returns `true` iff an Sv39 PTE enforces W^X (never both Write and Execute).
+pub fn sv39_pte_is_wx_safe(pte: u64) -> bool {
+    (pte & (SV39_PTE_W | SV39_PTE_X)) != (SV39_PTE_W | SV39_PTE_X)
+}
+
+/// Check Sv39 leaf PTE permissions for privilege mode (`0 = U`, `1 = S`), `mstatus.SUM`,
+/// and requested access mask (`1 = R`, `2 = W`, `4 = X`).
+pub fn sv39_pte_allows(priv_mode: u8, mstatus_sum: bool, pte: u64, access_mask: u8) -> bool {
+    if !sv39_pte_is_valid_leaf(pte) {
+        return false;
+    }
+    let u = (pte & SV39_PTE_U) != 0;
+    let is_exec = (access_mask & PMP_X) != 0;
+    if priv_mode == 0 {
+        if !u {
+            return false;
+        }
+    } else if priv_mode == 1 {
+        if u && (is_exec || !mstatus_sum) {
+            return false;
+        }
+    }
+    let r_ok = ((access_mask & PMP_R) == 0) || ((pte & SV39_PTE_R) != 0);
+    let w_ok = ((access_mask & PMP_W) == 0) || (((pte & SV39_PTE_R) != 0) && ((pte & SV39_PTE_W) != 0));
+    let x_ok = ((access_mask & PMP_X) == 0) || ((pte & SV39_PTE_X) != 0);
+    r_ok && w_ok && x_ok
 }
 
 #[cfg(test)]
@@ -312,5 +408,31 @@ mod tests {
         let t_multi = wc_mac_poly(k1, k2, &multi);
         assert!(t_multi < WC_PRIME);
         assert!(wc_verify_poly(k1, k2, &multi, t_multi));
+    }
+
+    #[test]
+    fn stage2_capabilities_and_sv39_guards() {
+        assert!(syscall_authorized(STAGE2_DEFAULT_CAPS, SYS_UART_PUTC));
+        assert!(syscall_authorized(STAGE2_DEFAULT_CAPS, SYS_OTP_SEAL));
+        assert!(!syscall_authorized(STAGE2_DEFAULT_CAPS, SYS_IPC_SEND));
+        assert!(!syscall_authorized(0xFF, 99));
+        assert_eq!(vault_otp_seal_byte(0x09, 0x5A), (b'S', 0));
+
+        // Sv39 PTE: V|R|X|U (0x1B) = U-mode code page (W^X safe)
+        let u_code = SV39_PTE_V | SV39_PTE_R | SV39_PTE_X | SV39_PTE_U;
+        assert!(sv39_pte_is_valid_leaf(u_code));
+        assert!(sv39_pte_is_wx_safe(u_code));
+        assert!(sv39_pte_allows(0, false, u_code, PMP_X));
+        assert!(!sv39_pte_allows(0, false, u_code, PMP_W));
+        assert!(!sv39_pte_allows(1, true, u_code, PMP_X)); // SMEP blocks S-mode exec on U page
+
+        // Reserved W=1, R=0 PTE must always fail
+        let reserved = SV39_PTE_V | SV39_PTE_W | SV39_PTE_U;
+        assert!(!sv39_pte_is_valid_leaf(reserved));
+        assert!(!sv39_pte_allows(0, false, reserved, PMP_W));
+
+        // W+X PTE fails W^X guard
+        let wx_bad = SV39_PTE_V | SV39_PTE_R | SV39_PTE_W | SV39_PTE_X;
+        assert!(!sv39_pte_is_wx_safe(wx_bad));
     }
 }

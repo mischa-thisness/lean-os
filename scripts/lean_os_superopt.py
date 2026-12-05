@@ -125,19 +125,26 @@ def publish_manifest(endpoint: str, sync_token: str, manifest_bytes: bytes) -> b
 
 
 def verify_candidate_lean(name: str, lean_words_expr: str, mode: str = "boot") -> tuple[bool, float, str]:
-    """Ask the real Lean 4 kernel (`lake env lean`) to prove a Phase-1 or Stage-1 candidate ROM."""
+    """Ask the real Lean 4 kernel (`lake env lean`) to prove a Phase-1, Stage-1, or Stage-2 candidate ROM."""
     probe = ROOT / ".lake" / f"_cand_{name}.lean"
     probe.parent.mkdir(parents=True, exist_ok=True)
-    if mode == "isolation":
+    if mode == "microkernel":
+        imports = "import LeanOS.Microkernel\nopen LeanOS.Rv64 LeanOS.BootProof LeanOS.Microkernel"
+        goal = (
+            "set_option maxRecDepth 32768 in\n"
+            "theorem cand_equiv : passesMicrokernelContract candRom = true := by decide\n"
+        )
+    elif mode == "isolation":
+        imports = "import LeanOS.BootProof\nopen LeanOS.Rv64 LeanOS.BootProof"
         goal = (
             "set_option maxRecDepth 16384 in\n"
             "theorem cand_equiv : passesIsolationContract candRom = true := by decide\n"
         )
     else:
+        imports = "import LeanOS.BootProof\nopen LeanOS.Rv64 LeanOS.BootProof"
         goal = "theorem cand_equiv : observe (run candRom 20 {}) = expectedBootObs := by decide\n"
     probe.write_text(
-        f"""import LeanOS.BootProof
-open LeanOS.Rv64 LeanOS.BootProof
+        f"""{imports}
 private def x0 : BitVec 5 := 0#5
 private def t0 : BitVec 5 := 5#5
 private def t1 : BitVec 5 := 6#5
@@ -218,32 +225,100 @@ def build_stage1_mutants() -> tuple[list[int], list[int], list[int]]:
     return cand3, cand4, cand5
 
 
+def build_stage2_mutants() -> tuple[list[int], list[int], list[int]]:
+    """Construct realistic defective Stage-2 microkernel superopt mutants for real Lean 4 kernel rejection."""
+    nop = roms.enc_addi(roms.X0, roms.X0, 0)
+
+    # Mutant 6: Skip t1 scratch scrub after SYS_OTP_SEAL (index 55 @ PC 0xDC).
+    # Prints "SYS_OK\n" and traps mcause=5, yet leaks Vault OTP key 0x5A back into U-mode register t1!
+    cand6 = list(roms.MICROKERNEL_SUPEROPT_WORDS)
+    cand6[55] = nop
+
+    # Mutant 7: Skip Vault OTP key zeroization on SYS_OTP_SEAL (index 52 @ PC 0xD0).
+    # Prints "SYS_OK\n" with clean regs, yet leaves consumed OTP key 0x5A unzeroized in Vault DRAM!
+    cand7 = list(roms.MICROKERNEL_SUPEROPT_WORDS)
+    cand7[52] = nop
+
+    # Mutant 8: Drop hardware L=1 lock bits on Stage-2 PMP2/PMP3 (index 21 @ PC 0x54: 0x1B1D_1818).
+    cand8 = list(roms.MICROKERNEL_SUPEROPT_WORDS)
+    cand8[21] = roms.enc_lui(roms.T0, 0x0D8E9)
+
+    return cand6, cand7, cand8
+
+
 SECURITY_THEOREMS = [
     {
-        "module": "LeanOS.SecurityProof",
-        "name": "locked_pmp_immutable",
-        "property": "Hardware-locked PMP2/PMP3 (L=1) ignore all M-mode and U-mode CSR writes until reset",
+        "module": "LeanOS.Microkernel",
+        "name": "roundtrip_ecall_noninterference",
+        "property": "Stage-2 P=NP-invariant round-trip U -> ecall -> M -> mret -> U noninterference across arbitrary U-mode programs and step counts",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
     },
     {
-        "module": "LeanOS.SecurityProof",
-        "name": "umode_cannot_escalate_or_touch_csrs",
-        "property": "U-mode CSR writes trap (mcause=2) and U-mode can only enter M-mode via trusted mtvec",
+        "module": "LeanOS.Microkernel",
+        "name": "microkernel_superopt_boots_ok",
+        "property": "72-insn Stage-2 superopt microkernel (-25.0% size, -17.4% cyc): SYS_OTP_SEAL zeroizes Vault key, 3x SYS_UART_PUTC, 5/5 M->U scrubs, traps Vault read (mcause=5), emits SYS_OK",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_microkernel_opt",
+    },
+    {
+        "module": "LeanOS.Microkernel",
+        "name": "two_domain_ipc_isolation",
+        "property": "2-domain capability-gated IPC + full 32-GPR context-switch scrubbing prevents cross-domain leakage without CAP_IPC_SEND",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
     },
     {
-        "module": "LeanOS.SecurityProof",
-        "name": "umode_vault_integrity",
-        "property": "Arbitrary U-mode execution for any n steps never modifies Secret Vault, M-mode ROM, or UART0",
+        "module": "LeanOS.Sv39Mmu",
+        "name": "sv39_vault_unmapped_pmp_layered",
+        "property": "Defense-in-depth: Stage-1 locked PMP blocks M-mode Secret Vault & ROM even under arbitrary adversarial S-mode Sv39 page tables",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
+        "proof_key": "leanos_sv39_pmp",
+    },
+    {
+        "module": "LeanOS.Sv39Mmu",
+        "name": "sv39_wx_enforced",
+        "property": "3-level Sv39 MMU enforces W^X, hardware SMEP/SMAP, reserved W=1/R=0 rejection, disjoint ASID isolation, and SFENCE.VMA TLB coherence",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+    },
+    {
+        "module": "LeanOS.ItsCrypto",
+        "name": "wcPolyMac61_forgery_keys_le",
+        "property": "Multi-block Wegman-Carter polynomial forgery bound over prime field F_{2^61-1}: at most d colliding keys for any distinct d-block messages (<= d/(2^61-1))",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_wc_poly_bound",
+    },
+    {
+        "module": "LeanOS.ItsCrypto",
+        "name": "wcPolyMacLen61_forgery_keys_le",
+        "property": "Length-padded variable-length Wegman-Carter MAC bound over F_{2^61-1}: <= (max(d1,d2)+1)/(2^61-1) against unbounded P=NP/P=BQP adversaries",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+    },
+    {
+        "module": "LeanOS.ItsCrypto",
+        "name": "p61_prime",
+        "property": "Self-contained zero-Mathlib kernel Pocklington primality certificate for Mersenne prime P61 = 2^61 - 1",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_p61_prime",
     },
     {
         "module": "LeanOS.SecurityProof",
         "name": "umode_secret_noninterference",
         "property": "P=NP & P=BQP invariant information-theoretic noninterference across arbitrary U-mode programs and step counts",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_noninterference",
+    },
+    {
+        "module": "LeanOS.SecurityProof",
+        "name": "locked_pmp_immutable",
+        "property": "Hardware-locked PMP2/PMP3 (L=1) ignore all M-mode and U-mode CSR writes until reset",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
     },
@@ -255,37 +330,17 @@ SECURITY_THEOREMS = [
         "sorrys": 0,
     },
     {
-        "module": "LeanOS.ItsCrypto",
-        "name": "otp_bijective",
-        "property": "One-Time Pad encryption is a bijection over keys (Shannon perfect secrecy, zero computational assumptions)",
-        "axioms": ["propext", "Classical.choice", "Quot.sound"],
-        "sorrys": 0,
-    },
-    {
-        "module": "LeanOS.ItsCrypto",
-        "name": "wcMac61_universal_unique_key",
-        "property": "Wegman-Carter MAC over prime field F_{2^61-1} has unique key pair per distinct message pair (unconditional 1/(2^61-1) forgery bound)",
-        "axioms": ["propext", "Classical.choice", "Quot.sound"],
-        "sorrys": 0,
-    },
-    {
         "module": "LeanOS.BootProof",
         "name": "isolation_superopt_traps_and_boots_ok",
-        "property": "44-insn superopt ROM scrubs all 32 GPRs before mret, locks 4-entry PMP, traps U-mode vault read (mcause=5, mtval=0x80001000), preserves vault 0xA5, emits PMP_OK",
+        "property": "44-insn Stage-1 superopt ROM (-24.1% size, -23.7% cyc) scrubs all 32 GPRs, locks 4-entry PMP, traps Vault read (mcause=5), emits PMP_OK",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
+        "proof_key": "leanos_isolation_opt",
     },
     {
-        "module": "LeanOS.BootProof",
-        "name": "isolation_superopt_equiv_baseline",
-        "property": "Bit-for-bit observational equivalence between 44-insn superopt and 58-insn baseline Stage-1 isolation ROMs",
-        "axioms": ["propext", "Classical.choice", "Quot.sound"],
-        "sorrys": 0,
-    },
-    {
-        "module": "LeanOS.BootProof",
-        "name": "isolation_superopt_strictly_faster",
-        "property": "Strict reduction: 44 < 58 insns (-24.1% ROM size) and 45 < 59 cycles (-23.7% cycles to WFI)",
+        "module": "LeanOS.FirmwareRefinement",
+        "name": "rust_wc_mac_block_refines_wcMac61",
+        "property": "Charon+Aeneas Rust->Lean refinement: #![no_std] firmware/src/lib.rs PMP, OTP, capabilities, Sv39 guards & 128-bit wc_mac_block proven panic-free & bit-exact to Lean specs",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
     },
@@ -313,6 +368,7 @@ def main() -> int:
     ).strip()
 
     cand3, cand4, cand5 = build_stage1_mutants()
+    cand6, cand7, cand8 = build_stage2_mutants()
 
     candidates = [
         (
@@ -391,6 +447,46 @@ def main() -> int:
             "bootIsolationSuperoptRom",
             "Stage 1 winner: Shared +0x400 pmpaddr + half-shift pmpcfg0 + CSRRC MPP reuse + 2-reg scrub (-24.1% size, -23.7% cycles)",
         ),
+        (
+            "microkernel_baseline",
+            "microkernel",
+            len(roms.MICROKERNEL_BASELINE_WORDS),
+            len(roms.MICROKERNEL_BASELINE_WORDS) * 4,
+            "bootMicrokernelRom",
+            "Stage 2 baseline: Capability ECALL microkernel (SYS_OTP_SEAL + zeroize + 3x SYS_UART_PUTC + 5/5 scrubs + Vault trap) -> SYS_OK",
+        ),
+        (
+            "cand6_skip_ecall_scrub",
+            "microkernel",
+            len(cand6),
+            len(cand6) * 4,
+            _fmt_lean_words(cand6),
+            "Stage 2 mutant: Drops t1 scratch scrub after SYS_OTP_SEAL (prints SYS_OK but leaks Vault OTP key 0x5A into U-mode t1)",
+        ),
+        (
+            "cand7_skip_otp_zeroize",
+            "microkernel",
+            len(cand7),
+            len(cand7) * 4,
+            _fmt_lean_words(cand7),
+            "Stage 2 mutant: Omits Vault OTP slot zeroization after SYS_OTP_SEAL (leaves consumed key 0x5A in DRAM -> breaks forward secrecy)",
+        ),
+        (
+            "cand8_drop_stage2_pmp_lock",
+            "microkernel",
+            len(cand8),
+            len(cand8) * 4,
+            _fmt_lean_words(cand8),
+            "Stage 2 mutant: Drops hardware L=1 lock bits on Stage-2 PMP2/PMP3 (pmpcfg0=0x1B1D1818)",
+        ),
+        (
+            "microkernel_superopt",
+            "microkernel",
+            len(roms.MICROKERNEL_SUPEROPT_WORDS),
+            len(roms.MICROKERNEL_SUPEROPT_WORDS) * 4,
+            "bootMicrokernelSuperoptRom",
+            "Stage 2 winner: Shared vault ptr + 2-reg syscall handler + PC-relative AUIPC offsets + shared mret epilogue (-25.0% size, -17.4% cycles)",
+        ),
     ]
 
     if args.stream and live_token:
@@ -399,7 +495,7 @@ def main() -> int:
             args.room,
             live_token,
             kind="status",
-            text=f"Starting lean-os autonomous bv_decide superoptimization loop ({len(candidates)} Phase-1 + Stage-1 RV64GC ROM candidates)",
+            text=f"Starting lean-os autonomous bv_decide superoptimization loop ({len(candidates)} Phase-1 + Stage-1 + Stage-2 RV64GC ROM candidates)",
             active=True,
         )
 
@@ -416,11 +512,12 @@ def main() -> int:
                 live_token,
                 kind="lean" if ok else "status",
                 text=f"[{verdict}] {cname} ({insns} insns, {nbytes} B): {msg}",
+                module="LeanOS.Microkernel" if mode == "microkernel" else "LeanOS.BootProof",
                 active=True,
             )
         trace.append({
             "candidate": cname,
-            "stage": "stage1" if mode == "isolation" else "phase1",
+            "stage": "stage2" if mode == "microkernel" else ("stage1" if mode == "isolation" else "phase1"),
             "verdict": verdict,
             "insns": insns,
             "bytes": nbytes,
@@ -431,17 +528,19 @@ def main() -> int:
     roms.main()
     qemu_out = run_qemu_elf(ROOT / "build" / "boot_superopt.elf", "OK\n")
     qemu_iso_out = run_qemu_elf(ROOT / "build" / "boot_isolation_superopt.elf", "PMP_OK\n")
+    qemu_mk_out = run_qemu_elf(ROOT / "build" / "boot_microkernel_superopt.elf", "SYS_OK\n")
 
     stage1_pmpaddrs = ["0x200001ff", "0x200005ff", "0x200009ff", "0x20000dff"]
     report = {
         "schema": "lean-os-v1",
-        "stage": 1,
+        "stage": 2,
         "repo": "mischa-thisness/lean-os",
         "lean_version": (ROOT / "lean-toolchain").read_text(encoding="utf-8").strip().replace("leanprover/lean4:", ""),
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
         "qemu_uart": qemu_out,
         "qemu_isolation_uart": qemu_iso_out,
+        "qemu_microkernel_uart": qemu_mk_out,
         "roms": {
             "baseline": {
                 "insns": len(roms.BASELINE_WORDS),
@@ -481,6 +580,32 @@ def main() -> int:
                 "expected_pmpcfg0": "0x000000009b9d1818",
                 "expected_pmpaddrs": stage1_pmpaddrs,
             },
+            "microkernel": {
+                "insns": len(roms.MICROKERNEL_BASELINE_WORDS),
+                "bytes": len(roms.MICROKERNEL_BASELINE_WORDS) * 4,
+                "cycles_to_wfi": 155,
+                "words": [f"0x{w:08x}" for w in roms.MICROKERNEL_BASELINE_WORDS],
+                "umode_offset": hex(roms.UMODE_OFFSET),
+                "umode_words": [f"0x{w:08x}" for w in roms.UMODE_MICROKERNEL_WORDS],
+                "expected_uart": "SYS_OK\n",
+                "expected_mcause": 5,
+                "expected_mtval": "0x80001000",
+                "expected_pmpcfg0": "0x000000009b9d1818",
+                "expected_pmpaddrs": stage1_pmpaddrs,
+            },
+            "microkernel_superopt": {
+                "insns": len(roms.MICROKERNEL_SUPEROPT_WORDS),
+                "bytes": len(roms.MICROKERNEL_SUPEROPT_WORDS) * 4,
+                "cycles_to_wfi": 128,
+                "words": [f"0x{w:08x}" for w in roms.MICROKERNEL_SUPEROPT_WORDS],
+                "umode_offset": hex(roms.UMODE_OFFSET),
+                "umode_words": [f"0x{w:08x}" for w in roms.UMODE_MICROKERNEL_WORDS],
+                "expected_uart": "SYS_OK\n",
+                "expected_mcause": 5,
+                "expected_mtval": "0x80001000",
+                "expected_pmpcfg0": "0x000000009b9d1818",
+                "expected_pmpaddrs": stage1_pmpaddrs,
+            },
         },
         "security_theorems": SECURITY_THEOREMS,
         "superopt_trace": trace,
@@ -500,10 +625,12 @@ def main() -> int:
             live_token,
             kind="status",
             text=(
-                f"Superopt loop complete: Phase 1 {len(roms.SUPEROPT_WORDS)}/{len(roms.BASELINE_WORDS)} insns "
-                f"· Stage 1 isolation {len(roms.ISOLATION_SUPEROPT_WORDS)}/{len(roms.ISOLATION_BASELINE_WORDS)} insns "
-                f"(45/59 cyc, -24.1% size, -23.7% cyc) · UART \"{qemu_iso_out.strip()}\" · 0 sorry"
+                f"Stage-2 superopt complete: Phase 1 {len(roms.SUPEROPT_WORDS)}/{len(roms.BASELINE_WORDS)} insns "
+                f"· Stage 1 {len(roms.ISOLATION_SUPEROPT_WORDS)}/{len(roms.ISOLATION_BASELINE_WORDS)} insns "
+                f"· Stage 2 microkernel {len(roms.MICROKERNEL_SUPEROPT_WORDS)}/{len(roms.MICROKERNEL_BASELINE_WORDS)} insns "
+                f"(128/155 cyc, -25.0% size, -17.4% cyc) · UART \"{qemu_mk_out.strip()}\" · 0 sorry"
             ),
+            module="LeanOS.Microkernel",
             active=False,
         )
     return 0

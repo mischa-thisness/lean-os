@@ -42,6 +42,45 @@ def enc_lb(rd: int, rs1: int, imm12: int) -> int:
     return ((imm12 & 0xFFF) << 20) | ((rs1 & 0x1F) << 15) | (0b000 << 12) | ((rd & 0x1F) << 7) | 0b0000011
 
 
+def enc_lbu(rd: int, rs1: int, imm12: int) -> int:
+    return ((imm12 & 0xFFF) << 20) | ((rs1 & 0x1F) << 15) | (0b100 << 12) | ((rd & 0x1F) << 7) | 0b0000011
+
+
+def enc_andi(rd: int, rs1: int, imm12: int) -> int:
+    return ((imm12 & 0xFFF) << 20) | ((rs1 & 0x1F) << 15) | (0b111 << 12) | ((rd & 0x1F) << 7) | 0b0010011
+
+
+def enc_xor(rd: int, rs1: int, rs2: int) -> int:
+    return ((rs2 & 0x1F) << 20) | ((rs1 & 0x1F) << 15) | (0b100 << 12) | ((rd & 0x1F) << 7) | 0b0110011
+
+
+def enc_jal(rd: int, offset: int) -> int:
+    imm = offset & 0x1FFFFF
+    b20 = (imm >> 20) & 0x1
+    b10_1 = (imm >> 1) & 0x3FF
+    b11 = (imm >> 11) & 0x1
+    b19_12 = (imm >> 12) & 0xFF
+    return (b20 << 31) | (b10_1 << 21) | (b11 << 20) | (b19_12 << 12) | ((rd & 0x1F) << 7) | 0b1101111
+
+
+def enc_beq(rs1: int, rs2: int, offset: int) -> int:
+    imm = offset & 0x1FFF
+    b12 = (imm >> 12) & 0x1
+    b10_5 = (imm >> 5) & 0x3F
+    b4_1 = (imm >> 1) & 0xF
+    b11 = (imm >> 11) & 0x1
+    return (
+        (b12 << 31)
+        | (b10_5 << 25)
+        | ((rs2 & 0x1F) << 20)
+        | ((rs1 & 0x1F) << 15)
+        | (0b000 << 12)
+        | (b4_1 << 8)
+        | (b11 << 7)
+        | 0b1100011
+    )
+
+
 def enc_sb(rs1: int, rs2: int, imm12: int) -> int:
     hi = (imm12 >> 5) & 0x7F
     lo = imm12 & 0x1F
@@ -82,11 +121,12 @@ def enc_csrrwi(rd: int, zimm: int, csr: int) -> int:
     return ((csr & 0xFFF) << 20) | ((zimm & 0x1F) << 15) | (0b101 << 12) | ((rd & 0x1F) << 7) | 0b1110011
 
 
+ENC_ECALL = 0x00000073
 ENC_MRET = 0x30200073
 ENC_WFI = 0x10500073
 ENC_JAL_BACK4 = 0xFFDFF06F
 
-X0, T0, T1, T2, A0, A1 = 0, 5, 6, 7, 10, 11
+X0, T0, T1, T2, A0, A1, A7 = 0, 5, 6, 7, 10, 11, 17
 CSR_MSTATUS = 0x300
 CSR_MTVEC = 0x305
 CSR_MEPC = 0x341
@@ -279,6 +319,54 @@ ISOLATION_SUPEROPT_WORDS = [
     ENC_JAL_BACK4,                    # 0xAC
 ]
 
+# Stage-2 U-mode Capability Syscall & Adversarial Vault Attack Payload (12 insns = 48 B @ 0x8000_2000).
+# Invokes SYS_OTP_SEAL (a7=2, a0=0x09 -> 0x09^0x5A='S', zeroizing Vault OTP slot),
+# 3x SYS_UART_PUTC ("SYS"), then attempts illegal Vault load at 0x8000_1000 (traps mcause=5).
+UMODE_MICROKERNEL_WORDS = [
+    0x00200893, 0x00900513, 0x00000073, 0x00100893,
+    0x00000073, 0x05900513, 0x00000073, 0x05300513,
+    0x00000073, 0xFFFFF517, 0xFDC50583, 0xFFDFF06F,
+]
+
+# Stage-2 Baseline Capability Microkernel ROM (96 M-mode insns = 384 B, 155 cycles to WFI).
+# Exact word-for-word parity with LeanOS.Microkernel.bootMicrokernelRom.
+MICROKERNEL_BASELINE_WORDS = [
+    0x00001517, 0x0A500593, 0x00B50023, 0x00001517, 0xFFC50513, 0x05A00593,
+    0x00B50023, 0x00001517, 0xFF450513, 0x00300593, 0x00B50023, 0x00000297,
+    0x08C28293, 0x30529073, 0x200002B7, 0x1FF28293, 0x3B029073, 0x200002B7,
+    0x5FF28293, 0x3B129073, 0x200012B7, 0x9FF28293, 0x3B229073, 0x200012B7,
+    0xDFF28293, 0x3B329073, 0x09B00313, 0x00831313, 0x09D36313, 0x00831313,
+    0x01836313, 0x00831313, 0x01836313, 0x3A031073, 0x00002297, 0xF7828293,
+    0x34129073, 0x00300393, 0x00B39393, 0x3003B073, 0x00000293, 0x00000313,
+    0x00000393, 0x00000513, 0x00000593, 0x30200073, 0x342022F3, 0x00800313,
+    0x08629663, 0x341022F3, 0x00428293, 0x34129073, 0x00001297, 0xF3028293,
+    0x0102C383, 0x00100313, 0x02689463, 0x0013F313, 0x04030863, 0x10000337,
+    0x00A30023, 0x00000513, 0x00000293, 0x00000313, 0x00000393, 0x30200073,
+    0x00200313, 0x02689663, 0x0023F313, 0x02030263, 0x0082C303, 0x00028423,
+    0x0FF57513, 0x00654533, 0x00000293, 0x00000313, 0x00000393, 0x30200073,
+    0xFFF00513, 0x00000293, 0x00000313, 0x00000393, 0x30200073, 0x00500313,
+    0x02629463, 0x10000537, 0x05F00593, 0x00B50023, 0x04F00593, 0x00B50023,
+    0x04B00593, 0x00B50023, 0x00A00593, 0x00B50023, 0x10500073, 0xFFDFF06F,
+]
+
+# Stage-2 Superoptimized Capability Microkernel ROM (72 M-mode insns = 288 B, 128 cycles to WFI).
+# -25.0% smaller (-24 insns / -96 B) and -17.4% faster (-27 cycles) than baseline.
+# Exact word-for-word parity with LeanOS.Microkernel.bootMicrokernelSuperoptRom.
+MICROKERNEL_SUPEROPT_WORDS = [
+    0x00002297, 0x34129073, 0x00001297, 0x0A500313, 0xFE628C23, 0x05A00313,
+    0x00628023, 0x00300313, 0x00628423, 0x00000297, 0x05028293, 0x30529073,
+    0x200002B7, 0x1FF28293, 0x3B029073, 0x40028293, 0x3B129073, 0x40028293,
+    0x3B229073, 0x40028293, 0x3B329073, 0x4DCE92B7, 0xC0C28293, 0x00129293,
+    0x3A029073, 0x3002B073, 0x00000293, 0x00000313, 0x30200073, 0x342022F3,
+    0xFF828293, 0x06029863, 0x341022F3, 0x00428293, 0x34129073, 0x00001297,
+    0xFFF88313, 0x02031263, 0xF842C283, 0x0012F293, 0x04028263, 0x100002B7,
+    0x00A28023, 0x00000513, 0x00000293, 0x30200073, 0xFFF30313, 0x02031463,
+    0xF842C303, 0x00237313, 0x00030E63, 0xF7C2C303, 0xF6028E23, 0x0FF57513,
+    0x00654533, 0x00000313, 0xFD1FF06F, 0xFFF00513, 0xFF5FF06F, 0x00328293,
+    0x02029463, 0x10000537, 0x05F00593, 0x00B50023, 0x04F00593, 0x00B50023,
+    0x04B00593, 0x00B50023, 0x00A00593, 0x00B50023, 0x10500073, 0xFFDFF06F,
+]
+
 
 def words_to_bin(words: list[int]) -> bytes:
     return b"".join(struct.pack("<I", w) for w in words)
@@ -354,6 +442,17 @@ def main() -> None:
             f"Wrote {name}.bin ({len(raw)} B flat image; {len(words)} M-mode insns / {len(words) * 4} B "
             f"+ {len(UMODE_ATTACK_WORDS)} U-mode insns @ +0x{UMODE_OFFSET:x}) + {name}.elf"
         )
+    for name, words in (
+        ("boot_microkernel", MICROKERNEL_BASELINE_WORDS),
+        ("boot_microkernel_superopt", MICROKERNEL_SUPEROPT_WORDS),
+    ):
+        raw = build_isolation_flat_image(words, UMODE_MICROKERNEL_WORDS)
+        (out / f"{name}.bin").write_bytes(raw)
+        (out / f"{name}.elf").write_bytes(wrap_elf64_riscv(raw, flags=7, memsz=0x4000))
+        print(
+            f"Wrote {name}.bin ({len(raw)} B flat image; {len(words)} M-mode insns / {len(words) * 4} B "
+            f"+ {len(UMODE_MICROKERNEL_WORDS)} U-mode insns @ +0x{UMODE_OFFSET:x}) + {name}.elf"
+        )
     manifest = {
         "reset_pc": hex(RESET_PC),
         "uart0_base": "0x10000000",
@@ -388,6 +487,28 @@ def main() -> None:
             "umode_offset": hex(UMODE_OFFSET),
             "umode_words": [f"0x{w:08x}" for w in UMODE_ATTACK_WORDS],
             "expected_uart": "PMP_OK\n",
+            "expected_mcause": 5,
+            "expected_mtval": "0x80001000",
+        },
+        "microkernel": {
+            "insns": len(MICROKERNEL_BASELINE_WORDS),
+            "bytes": len(MICROKERNEL_BASELINE_WORDS) * 4,
+            "cycles_to_wfi": 155,
+            "words": [f"0x{w:08x}" for w in MICROKERNEL_BASELINE_WORDS],
+            "umode_offset": hex(UMODE_OFFSET),
+            "umode_words": [f"0x{w:08x}" for w in UMODE_MICROKERNEL_WORDS],
+            "expected_uart": "SYS_OK\n",
+            "expected_mcause": 5,
+            "expected_mtval": "0x80001000",
+        },
+        "microkernel_superopt": {
+            "insns": len(MICROKERNEL_SUPEROPT_WORDS),
+            "bytes": len(MICROKERNEL_SUPEROPT_WORDS) * 4,
+            "cycles_to_wfi": 128,
+            "words": [f"0x{w:08x}" for w in MICROKERNEL_SUPEROPT_WORDS],
+            "umode_offset": hex(UMODE_OFFSET),
+            "umode_words": [f"0x{w:08x}" for w in UMODE_MICROKERNEL_WORDS],
+            "expected_uart": "SYS_OK\n",
             "expected_mcause": 5,
             "expected_mtval": "0x80001000",
         },

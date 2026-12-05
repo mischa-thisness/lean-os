@@ -7,3 +7,6 @@ description = "Minimal #![no_std] RISC-V reset-vector UART + PMP firmware verifi
 
 [lib]
 path = "src/lib.rs"
+
+[features]
+aeneas = []
