@@ -1,4 +1,4 @@
-name: CI — Lean 4 bv_decide & QEMU virt RISC-V Verification
+name: CI — Lean 4 Stage-1 Proofs, Rust Firmware & QEMU virt RISC-V Verification
 
 on:
   push:
@@ -24,26 +24,96 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify LeanOS RV64GC ISA & bv_decide BootProof (0 sorryAx, 0 custom axioms)
+      - name: Verify all 4 LeanOS modules & enforce strict axiom gate (0 sorryAx, 0 ofReduceBool, 0 custom axioms)
         run: |
-          lake build LeanOS.Rv64Isa LeanOS.BootProof
+          lake build LeanOS.Rv64Isa LeanOS.BootProof LeanOS.SecurityProof LeanOS.ItsCrypto
           cat > /tmp/ci_axioms.lean <<'EOF'
+          import LeanOS.Rv64Isa
           import LeanOS.BootProof
+          import LeanOS.SecurityProof
+          import LeanOS.ItsCrypto
+
+          -- LeanOS.Rv64Isa
+          #print axioms LeanOS.Rv64.readReg_x0_zero
+          #print axioms LeanOS.Rv64.readRegSecure_x0_zero
           #print axioms LeanOS.Rv64.lui_uart_base_bv
           #print axioms LeanOS.Rv64.pmp_napot_shift_bv
           #print axioms LeanOS.Rv64.pmp_cfg_fusion_bv
+          #print axioms LeanOS.Rv64.encJal_back4_eq
+          #print axioms LeanOS.Rv64.stage1_napot0_iff
+          #print axioms LeanOS.Rv64.stage1_napot1_iff
+          #print axioms LeanOS.Rv64.stage1_napot2_iff
+          #print axioms LeanOS.Rv64.stage1_napot3_iff
+
+          -- LeanOS.BootProof (Phase 1 + Stage 1)
           #print axioms LeanOS.BootProof.baseline_boots_ok
           #print axioms LeanOS.BootProof.superopt_boots_ok
           #print axioms LeanOS.BootProof.superopt_equiv_baseline
           #print axioms LeanOS.BootProof.superopt_strictly_faster
           #print axioms LeanOS.BootProof.warl_pmpaddr_equiv_shift
           #print axioms LeanOS.BootProof.csrrwi_pmpcfg_equiv_baseline
+          #print axioms LeanOS.BootProof.isolation_baseline_traps_and_boots_ok
+          #print axioms LeanOS.BootProof.isolation_superopt_traps_and_boots_ok
+          #print axioms LeanOS.BootProof.isolation_superopt_equiv_baseline
+          #print axioms LeanOS.BootProof.isolation_superopt_strictly_faster
+          #print axioms LeanOS.BootProof.pmpcfg0_half_shift_bv
+          #print axioms LeanOS.BootProof.csrrc_mstatus_pmpcfg_reuse_bv
+          #print axioms LeanOS.BootProof.pmpaddr_step_400_bv
+
+          -- LeanOS.SecurityProof (P=NP & P=BQP invariant hardware isolation)
+          #print axioms LeanOS.SecurityProof.stage1_pmp2_locked
+          #print axioms LeanOS.SecurityProof.stage1_pmp3_locked
+          #print axioms LeanOS.SecurityProof.writePmpCfg0Locked_preserves_locked
+          #print axioms LeanOS.SecurityProof.stage1_pmp_umode_exec_iff
+          #print axioms LeanOS.SecurityProof.stage1_pmp_umode_read_iff
+          #print axioms LeanOS.SecurityProof.stage1_pmp_umode_write_iff
+          #print axioms LeanOS.SecurityProof.locked_pmp_immutable_any
+          #print axioms LeanOS.SecurityProof.locked_pmp_immutable
+          #print axioms LeanOS.SecurityProof.umode_cannot_escalate_or_touch_csrs
+          #print axioms LeanOS.SecurityProof.runUmode_eq_runSecure_before_trap
+          #print axioms LeanOS.SecurityProof.runUmode_eq_runSecure_until_first_trap
+          #print axioms LeanOS.SecurityProof.umode_vault_integrity
+          #print axioms LeanOS.SecurityProof.wx_enforced_umode
+          #print axioms LeanOS.SecurityProof.umode_secret_noninterference_lowEquiv
+          #print axioms LeanOS.SecurityProof.umode_secret_noninterference
+          #print axioms LeanOS.SecurityProof.nonvacuous_stage1_noninterference_witness
+
+          -- LeanOS.ItsCrypto (Information-theoretic OTP + P61 primality + Wegman-Carter MAC)
+          #print axioms LeanOS.ItsCrypto.otp_involutive
+          #print axioms LeanOS.ItsCrypto.otp_bijective
+          #print axioms LeanOS.ItsCrypto.otp_unique_key
+          #print axioms LeanOS.ItsCrypto.otpXorList_involutive
+          #print axioms LeanOS.ItsCrypto.otpXorList_unique_key
+          #print axioms LeanOS.ItsCrypto.fermat_little_theorem
+          #print axioms LeanOS.ItsCrypto.pocklington_prime_4
+          #print axioms LeanOS.ItsCrypto.p61_prime
+          #print axioms LeanOS.ItsCrypto.wcMac_single_uniform
+          #print axioms LeanOS.ItsCrypto.wcMac_universal_unique_key
+          #print axioms LeanOS.ItsCrypto.wcMac61_universal_unique_key
+          #print axioms LeanOS.ItsCrypto.wcPolyMac_single_eq_wcMac
+          #print axioms LeanOS.ItsCrypto.wcPolyMac_single_uniform
           EOF
           OUT=$(lake env lean /tmp/ci_axioms.lean)
           echo "$OUT"
-          ! echo "$OUT" | grep -q 'sorryAx'
+          CI_AXIOMS_OUT="$OUT" python3 - <<'PY'
+          import os, re
+          allowed = {"propext", "Classical.choice", "Quot.sound"}
+          text = os.environ["CI_AXIOMS_OUT"]
+          blocks = re.findall(r"'([^']+)' depends on axioms: \[([^\]]*)\]", text, re.S)
+          assert len(blocks) == 52, f"Expected 52 axiom blocks, got {len(blocks)}"
+          for name, raw in blocks:
+              axs = [a.strip() for a in raw.split(",") if a.strip()]
+              bad = [a for a in axs if a not in allowed]
+              if bad:
+                  raise SystemExit(f"DISALLOWED AXIOM(S) in {name}: {bad}")
+          print(f"Axiom gate PASSED: {len(blocks)}/52 theorems strictly within {sorted(allowed)}")
+          PY
 
-      - name: Install QEMU RISC-V and verify byte-identical ROM boot prints OK
+      - name: Test #![no_std] Rust firmware crate
+        working-directory: firmware
+        run: cargo test
+
+      - name: Install QEMU RISC-V and verify byte-identical boot of all 4 ROMs
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-riscv || sudo apt-get install -y -qq qemu-system-misc
@@ -53,6 +123,11 @@ jobs:
             OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" | tr -d '\r\n' || true)
             echo "${rom}: [${OUT}]"
             test "$OUT" = "OK"
+          done
+          for rom in boot_isolation boot_isolation_superopt; do
+            OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" | tr -d '\r\n' || true)
+            echo "${rom}: [${OUT}]"
+            test "$OUT" = "PMP_OK"
           done
 
       - name: Run autonomous bv_decide superopt loop & sync live to physproof.thisness.us

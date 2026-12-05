@@ -1,5 +1,6 @@
 {
   "schema": "lean-os-v1",
+  "stage": 1,
   "repo": "mischa-thisness/lean-os",
   "lean_version": "v4.36.0",
   "axioms": [
@@ -9,6 +10,7 @@
   ],
   "sorrys": 0,
   "qemu_uart": "OK\n",
+  "qemu_isolation_uart": "PMP_OK\n",
   "roms": {
     "baseline": {
       "insns": 17,
@@ -52,40 +54,349 @@
         "0x10500073",
         "0xffdff06f"
       ]
+    },
+    "isolation": {
+      "insns": 58,
+      "bytes": 232,
+      "cycles_to_wfi": 59,
+      "words": [
+        "0x00001517",
+        "0x0a500593",
+        "0x00b50023",
+        "0x00000297",
+        "0x08c28293",
+        "0x30529073",
+        "0x200002b7",
+        "0x1ff28293",
+        "0x3b029073",
+        "0x200002b7",
+        "0x5ff28293",
+        "0x3b129073",
+        "0x200012b7",
+        "0x9ff28293",
+        "0x3b229073",
+        "0x200012b7",
+        "0xdff28293",
+        "0x3b329073",
+        "0x09b00313",
+        "0x00831313",
+        "0x09d36313",
+        "0x00831313",
+        "0x01836313",
+        "0x00831313",
+        "0x01836313",
+        "0x3a031073",
+        "0x00002297",
+        "0xf9828293",
+        "0x34129073",
+        "0x00300393",
+        "0x00b39393",
+        "0x3003b073",
+        "0x00000293",
+        "0x00000313",
+        "0x00000393",
+        "0x00000513",
+        "0x00000593",
+        "0x30200073",
+        "0x342022f3",
+        "0x00500313",
+        "0x04629063",
+        "0x10000537",
+        "0x05000593",
+        "0x00b50023",
+        "0x04d00593",
+        "0x00b50023",
+        "0x05000593",
+        "0x00b50023",
+        "0x05f00593",
+        "0x00b50023",
+        "0x04f00593",
+        "0x00b50023",
+        "0x04b00593",
+        "0x00b50023",
+        "0x00a00593",
+        "0x00b50023",
+        "0x10500073",
+        "0xffdff06f"
+      ],
+      "umode_offset": "0x2000",
+      "umode_words": [
+        "0xfffff517",
+        "0x00050583",
+        "0xffdff06f"
+      ],
+      "expected_uart": "PMP_OK\n",
+      "expected_mcause": 5,
+      "expected_mtval": "0x80001000",
+      "expected_pmpcfg0": "0x000000009b9d1818",
+      "expected_pmpaddrs": [
+        "0x200001ff",
+        "0x200005ff",
+        "0x200009ff",
+        "0x20000dff"
+      ]
+    },
+    "isolation_superopt": {
+      "insns": 44,
+      "bytes": 176,
+      "cycles_to_wfi": 45,
+      "words": [
+        "0x00002297",
+        "0x34129073",
+        "0x00001297",
+        "0x0a500313",
+        "0xfe628c23",
+        "0x00000297",
+        "0x05028293",
+        "0x30529073",
+        "0x200002b7",
+        "0x1ff28293",
+        "0x3b029073",
+        "0x40028293",
+        "0x3b129073",
+        "0x40028293",
+        "0x3b229073",
+        "0x40028293",
+        "0x3b329073",
+        "0x4dce92b7",
+        "0xc0c28293",
+        "0x00129293",
+        "0x3a029073",
+        "0x3002b073",
+        "0x00000293",
+        "0x00000313",
+        "0x30200073",
+        "0x342022f3",
+        "0xffb28293",
+        "0x02029e63",
+        "0x10000537",
+        "0x05000593",
+        "0x00b50023",
+        "0x04d00293",
+        "0x00550023",
+        "0x00b50023",
+        "0x05f00593",
+        "0x00b50023",
+        "0x04f00593",
+        "0x00b50023",
+        "0x04b00593",
+        "0x00b50023",
+        "0x00a00593",
+        "0x00b50023",
+        "0x10500073",
+        "0xffdff06f"
+      ],
+      "umode_offset": "0x2000",
+      "umode_words": [
+        "0xfffff517",
+        "0x00050583",
+        "0xffdff06f"
+      ],
+      "expected_uart": "PMP_OK\n",
+      "expected_mcause": 5,
+      "expected_mtval": "0x80001000",
+      "expected_pmpcfg0": "0x000000009b9d1818",
+      "expected_pmpaddrs": [
+        "0x200001ff",
+        "0x200005ff",
+        "0x200009ff",
+        "0x20000dff"
+      ]
     }
   },
+  "security_theorems": [
+    {
+      "module": "LeanOS.SecurityProof",
+      "name": "locked_pmp_immutable",
+      "property": "Hardware-locked PMP2/PMP3 (L=1) ignore all M-mode and U-mode CSR writes until reset",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.SecurityProof",
+      "name": "umode_cannot_escalate_or_touch_csrs",
+      "property": "U-mode CSR writes trap (mcause=2) and U-mode can only enter M-mode via trusted mtvec",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.SecurityProof",
+      "name": "umode_vault_integrity",
+      "property": "Arbitrary U-mode execution for any n steps never modifies Secret Vault, M-mode ROM, or UART0",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.SecurityProof",
+      "name": "umode_secret_noninterference",
+      "property": "P=NP & P=BQP invariant information-theoretic noninterference across arbitrary U-mode programs and step counts",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.SecurityProof",
+      "name": "wx_enforced_umode",
+      "property": "Hardware-locked W^X prevents U-mode fetch from Data Sandbox and store to Code Sandbox",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.ItsCrypto",
+      "name": "otp_bijective",
+      "property": "One-Time Pad encryption is a bijection over keys (Shannon perfect secrecy, zero computational assumptions)",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.ItsCrypto",
+      "name": "wcMac61_universal_unique_key",
+      "property": "Wegman-Carter MAC over prime field F_{2^61-1} has unique key pair per distinct message pair (unconditional 1/(2^61-1) forgery bound)",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.BootProof",
+      "name": "isolation_superopt_traps_and_boots_ok",
+      "property": "44-insn superopt ROM scrubs all 32 GPRs before mret, locks 4-entry PMP, traps U-mode vault read (mcause=5, mtval=0x80001000), preserves vault 0xA5, emits PMP_OK",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.BootProof",
+      "name": "isolation_superopt_equiv_baseline",
+      "property": "Bit-for-bit observational equivalence between 44-insn superopt and 58-insn baseline Stage-1 isolation ROMs",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    },
+    {
+      "module": "LeanOS.BootProof",
+      "name": "isolation_superopt_strictly_faster",
+      "property": "Strict reduction: 44 < 58 insns (-24.1% ROM size) and 45 < 59 cycles (-23.7% cycles to WFI)",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "sorrys": 0
+    }
+  ],
   "superopt_trace": [
     {
       "candidate": "baseline_flag_chain",
+      "stage": "phase1",
       "verdict": "PROVED",
       "insns": 17,
       "bytes": 68,
-      "verify_ms": 1718.0,
-      "detail": "Direct lowering of firmware/src/lib.rs encode_pmp_cfg (ADDI/ORI/CSRRW chain + UART OK) [1718.0ms]"
+      "verify_ms": 2821.9,
+      "detail": "Phase 1: Direct lowering of firmware/src/lib.rs encode_pmp_cfg (ADDI/ORI/CSRRW chain + UART OK) [2821.9ms]"
     },
     {
       "candidate": "cand1_drop_pmp_cfg",
+      "stage": "phase1",
       "verdict": "REJECTED",
       "insns": 11,
       "bytes": 44,
-      "verify_ms": 1695.4,
-      "detail": "Aggressive elimination of CSR_PMPCFG0 write -> Lean kernel counterexample (error: Tactic `decide` proved that the proposition) [1695.4ms]"
+      "verify_ms": 3324.1,
+      "detail": "Phase 1 mutant: Aggressive elimination of CSR_PMPCFG0 write -> Lean kernel counterexample (error: Tactic `decide` proved that the proposition   observe (run candRom 20 { }) = expectedBootObs is false) [3324.1ms]"
     },
     {
       "candidate": "cand2_wrong_uart_char",
+      "stage": "phase1",
       "verdict": "REJECTED",
       "insns": 12,
       "bytes": 48,
-      "verify_ms": 1673.4,
-      "detail": "Immediate mutation ('K' 0x4B -> 'J' 0x4A) -> Lean kernel counterexample (error: Tactic `decide` proved that the proposit) [1673.4ms]"
+      "verify_ms": 2685.5,
+      "detail": "Phase 1 mutant: Immediate mutation ('K' 0x4B -> 'J' 0x4A) -> Lean kernel counterexample (error: Tactic `decide` proved that the proposition   observe (run candRom 20 { }) = expectedBootObs is false) [2685.5ms]"
     },
     {
       "candidate": "superopt_csrrwi_warl",
+      "stage": "phase1",
       "verdict": "PROVED",
       "insns": 12,
       "bytes": 48,
-      "verify_ms": 1667.7,
-      "detail": "Zicsr CSRRWI 5->1 instruction PMP fusion + 54-bit WARL NAPOT write (-29.4% size, -31.25% cycles) [1667.7ms]"
+      "verify_ms": 3067.1,
+      "detail": "Phase 1 winner: Zicsr CSRRWI 5->1 PMP fusion + 54-bit WARL NAPOT write (-29.4% size, -31.25% cycles) [3067.1ms]"
+    },
+    {
+      "candidate": "isolation_baseline",
+      "stage": "stage1",
+      "verdict": "PROVED",
+      "insns": 58,
+      "bytes": 232,
+      "verify_ms": 3626.0,
+      "detail": "Stage 1 baseline: 4-entry locked PMP (0x9B9D1818) + 5-GPR scrub + U-mode vault attack trap (mcause=5) -> PMP_OK [3626.0ms]"
+    },
+    {
+      "candidate": "cand3_drop_pmp_lock",
+      "stage": "stage1",
+      "verdict": "REJECTED",
+      "insns": 44,
+      "bytes": 176,
+      "verify_ms": 3062.6,
+      "detail": "Stage 1 mutant: Drops hardware L=1 lock bits on U-mode PMP2/PMP3 (pmpcfg0=0x1B1D1818) -> Lean kernel counterexample (error: Tactic `decide` proved that the proposition   passesIsolationContract candRom = true is false) [3062.6ms]"
+    },
+    {
+      "candidate": "cand4_leak_vault_to_umode",
+      "stage": "stage1",
+      "verdict": "REJECTED",
+      "insns": 44,
+      "bytes": 176,
+      "verify_ms": 3178.6,
+      "detail": "Stage 1 mutant: Grants U-mode Read on PMP1 Secret Vault (cfg1=0x19 -> vault canary exfiltrated without trap) -> Lean kernel counterexample (error: Tactic `decide` proved that the proposition   passesIsolationContract candRom = true is false) [3178.6ms]"
+    },
+    {
+      "candidate": "cand5_skip_reg_scrub",
+      "stage": "stage1",
+      "verdict": "REJECTED",
+      "insns": 42,
+      "bytes": 168,
+      "verify_ms": 2674.2,
+      "detail": "Stage 1 mutant: Skips pre-mret GPR scrub (prints PMP_OK but leaks secret canary 0xA5 in t1 to U-mode) -> Lean kernel counterexample (error: Tactic `decide` proved that the proposition   passesIsolationContract candRom = true is false) [2674.2ms]"
+    },
+    {
+      "candidate": "isolation_superopt",
+      "stage": "stage1",
+      "verdict": "PROVED",
+      "insns": 44,
+      "bytes": 176,
+      "verify_ms": 3457.9,
+      "detail": "Stage 1 winner: Shared +0x400 pmpaddr + half-shift pmpcfg0 + CSRRC MPP reuse + 2-reg scrub (-24.1% size, -23.7% cycles) [3457.9ms]"
     }
   ]
 }
