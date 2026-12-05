@@ -46,10 +46,11 @@ jobs:
       - name: Install QEMU RISC-V and verify byte-identical ROM boot prints OK
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-misc
+          sudo apt-get install -y -qq qemu-system-riscv || sudo apt-get install -y -qq qemu-system-misc
+          qemu-system-riscv64 --version
           python3 scripts/emit_roms.py
           for rom in boot_baseline boot_superopt; do
-            OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" 2>/dev/null | tr -d '\r\n' || true)
+            OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" | tr -d '\r\n' || true)
             echo "${rom}: [${OUT}]"
             test "$OUT" = "OK"
           done
