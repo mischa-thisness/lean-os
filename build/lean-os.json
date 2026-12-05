@@ -1,0 +1,91 @@
+{
+  "schema": "lean-os-v1",
+  "repo": "mischa-thisness/lean-os",
+  "lean_version": "v4.36.0",
+  "axioms": [
+    "propext",
+    "Classical.choice",
+    "Quot.sound"
+  ],
+  "sorrys": 0,
+  "qemu_uart": "OK\n",
+  "roms": {
+    "baseline": {
+      "insns": 17,
+      "bytes": 68,
+      "cycles_to_wfi": 16,
+      "words": [
+        "0xfff00293",
+        "0x00a2d293",
+        "0x3b029073",
+        "0x00100313",
+        "0x00236313",
+        "0x00436313",
+        "0x01836313",
+        "0x3a031073",
+        "0x10000537",
+        "0x04f00593",
+        "0x00b50023",
+        "0x04b00593",
+        "0x00b50023",
+        "0x00a00593",
+        "0x00b50023",
+        "0x10500073",
+        "0xffdff06f"
+      ]
+    },
+    "superopt": {
+      "insns": 12,
+      "bytes": 48,
+      "cycles_to_wfi": 11,
+      "words": [
+        "0xfff00293",
+        "0x3b029073",
+        "0x3a0fd073",
+        "0x10000537",
+        "0x04f00593",
+        "0x00b50023",
+        "0x04b00593",
+        "0x00b50023",
+        "0x00a00593",
+        "0x00b50023",
+        "0x10500073",
+        "0xffdff06f"
+      ]
+    }
+  },
+  "superopt_trace": [
+    {
+      "candidate": "baseline_flag_chain",
+      "verdict": "PROVED",
+      "insns": 17,
+      "bytes": 68,
+      "verify_ms": 1718.0,
+      "detail": "Direct lowering of firmware/src/lib.rs encode_pmp_cfg (ADDI/ORI/CSRRW chain + UART OK) [1718.0ms]"
+    },
+    {
+      "candidate": "cand1_drop_pmp_cfg",
+      "verdict": "REJECTED",
+      "insns": 11,
+      "bytes": 44,
+      "verify_ms": 1695.4,
+      "detail": "Aggressive elimination of CSR_PMPCFG0 write -> Lean kernel counterexample (error: Tactic `decide` proved that the proposition) [1695.4ms]"
+    },
+    {
+      "candidate": "cand2_wrong_uart_char",
+      "verdict": "REJECTED",
+      "insns": 12,
+      "bytes": 48,
+      "verify_ms": 1673.4,
+      "detail": "Immediate mutation ('K' 0x4B -> 'J' 0x4A) -> Lean kernel counterexample (error: Tactic `decide` proved that the proposit) [1673.4ms]"
+    },
+    {
+      "candidate": "superopt_csrrwi_warl",
+      "verdict": "PROVED",
+      "insns": 12,
+      "bytes": 48,
+      "verify_ms": 1667.7,
+      "detail": "Zicsr CSRRWI 5->1 instruction PMP fusion + 54-bit WARL NAPOT write (-29.4% size, -31.25% cycles) [1667.7ms]"
+    }
+  ]
+}

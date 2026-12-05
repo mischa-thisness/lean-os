@@ -1,0 +1,5 @@
+.lake/
+build/*.elf
+firmware/target/
+**/__pycache__/
+*.pyc

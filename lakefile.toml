@@ -1,0 +1,7 @@
+name = "LeanOS"
+version = "0.1.0"
+defaultTargets = ["LeanOS.Rv64Isa", "LeanOS.BootProof"]
+
+[[lean_lib]]
+name = "LeanOS"
+roots = ["LeanOS.Rv64Isa", "LeanOS.BootProof"]

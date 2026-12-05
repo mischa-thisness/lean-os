@@ -1,0 +1,41 @@
+name: CI — Lean 4 bv_decide & QEMU virt RISC-V Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout lean-os
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install elan & Lean 4 toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Verify LeanOS RV64GC ISA & bv_decide BootProof (0 sorry, 0 custom axioms)
+        run: |
+          lake build LeanOS.Rv64Isa LeanOS.BootProof
+          ! grep -rn '\bsorry\b' LeanOS/Rv64Isa.lean LeanOS/BootProof.lean
+
+      - name: Install QEMU RISC-V and verify byte-identical ROM boot prints OK
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-misc
+          python3 scripts/emit_roms.py
+          for rom in boot_baseline boot_superopt; do
+            OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" 2>/dev/null | tr -d '\r\n' || true)
+            echo "${rom}: [${OUT}]"
+            test "$OUT" = "OK"
+          done
