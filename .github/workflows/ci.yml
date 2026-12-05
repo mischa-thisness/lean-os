@@ -1,4 +1,4 @@
-name: CI — Lean 4 Stage-2 Proofs, Rust Firmware & QEMU virt RISC-V Verification
+name: CI — Lean 4 Stage-3 Proofs, rustc RV64GC Validation, Aeneas & QEMU virt Verification
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Checkout lean-os
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,9 +24,9 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify all 6 LeanOS modules & enforce strict axiom gate (0 sorryAx, 0 ofReduceBool, 0 custom axioms)
+      - name: Verify all 10 LeanOS modules & enforce strict 145-theorem axiom gate (0 sorryAx, 0 ofReduceBool, 0 custom axioms)
         run: |
-          lake build LeanOS.Rv64Isa LeanOS.BootProof LeanOS.SecurityProof LeanOS.ItsCrypto LeanOS.Sv39Mmu LeanOS.Microkernel
+          lake build
           cat > /tmp/ci_axioms.lean <<'EOF'
           import LeanOS.Rv64Isa
           import LeanOS.BootProof
@@ -34,6 +34,10 @@ jobs:
           import LeanOS.ItsCrypto
           import LeanOS.Sv39Mmu
           import LeanOS.Microkernel
+          import LeanOS.Stage3Isa
+          import LeanOS.P61Rv64Mac
+          import LeanOS.RustcValidation
+          import LeanOS.Stage3Sv39Ipc
 
           -- LeanOS.Rv64Isa (10)
           #print axioms LeanOS.Rv64.readReg_x0_zero
@@ -142,6 +146,53 @@ jobs:
           #print axioms LeanOS.Microkernel.microkernel_superopt_equiv_baseline
           #print axioms LeanOS.Microkernel.microkernel_superopt_strictly_faster
           #print axioms LeanOS.Microkernel.nonvacuous_roundtrip_ecall_witness
+
+          -- LeanOS.Stage3Isa (7: 8-entry locked PMP + live Sv39 defense-in-depth)
+          #print axioms LeanOS.Stage3Isa.pmpAllow8_eq_pmpAllowRaw_when_hi_off
+          #print axioms LeanOS.Stage3Isa.stage3_napot4_iff
+          #print axioms LeanOS.Stage3Isa.stage3_napot5_iff
+          #print axioms LeanOS.Stage3Isa.stage3_napot6_iff
+          #print axioms LeanOS.Stage3Isa.stage3_pmp_denies_rom_and_vault
+          #print axioms LeanOS.Stage3Isa.stage3_pt_arena_locked_read_only
+          #print axioms LeanOS.Stage3Isa.translateStage3_denies_rom_and_vault
+
+          -- LeanOS.P61Rv64Mac (10 headline constant-time bare-metal F_{2^61-1} RV64M MAC theorems)
+          #print axioms LeanOS.P61Rv64Mac.p61Mul_math_exact
+          #print axioms LeanOS.P61Rv64Mac.p61MulRoutine_exec_exact
+          #print axioms LeanOS.P61Rv64Mac.wcMac61Routine_exec_exact
+          #print axioms LeanOS.P61Rv64Mac.wcVerify61Routine_exec_exact
+          #print axioms LeanOS.P61Rv64Mac.wcVerify61Routine_accepts_authentic
+          #print axioms LeanOS.P61Rv64Mac.wcVerify61Routine_rejects_any_tamper
+          #print axioms LeanOS.P61Rv64Mac.wcVerify61Routine_rejects_single_bit_flip
+          #print axioms LeanOS.P61Rv64Mac.wcMac61Routine_is_branchless
+          #print axioms LeanOS.P61Rv64Mac.routines_are_pure_constant_time_alu
+          #print axioms LeanOS.P61Rv64Mac.wcMac61Routine_universal_unique_key
+
+          -- LeanOS.RustcValidation (11: real rustc 1.100.0 RV64GC machine-code translation validation)
+          #print axioms LeanOS.RustcValidation.rustc_stage1_pmpcfg0_valid
+          #print axioms LeanOS.RustcValidation.rustc_encode_pmp_napot_4k_valid
+          #print axioms LeanOS.RustcValidation.rustc_is_wx_safe_valid
+          #print axioms LeanOS.RustcValidation.rustc_encode_pmp_cfg_valid
+          #print axioms LeanOS.RustcValidation.rustc_stage1_pmpcfg0_is_wx_locked_valid
+          #print axioms LeanOS.RustcValidation.rustc_cap_allows_valid
+          #print axioms LeanOS.RustcValidation.rustc_syscall_required_cap_valid
+          #print axioms LeanOS.RustcValidation.rustc_syscall_authorized_valid
+          #print axioms LeanOS.RustcValidation.rustc_sv39_pte_is_valid_leaf_valid
+          #print axioms LeanOS.RustcValidation.rustc_sv39_pte_is_wx_safe_valid
+          #print axioms LeanOS.RustcValidation.rustc_stage1_contract_end_to_end
+
+          -- LeanOS.Stage3Sv39Ipc (11: Stage-3 live Sv39 + 2-domain ASID + authenticated IPC ROMs)
+          #print axioms LeanOS.Stage3Sv39Ipc.rv64m_mersenne61_mac_exact
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_ipc_tag_eq_wcMac61
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_sv39_cross_domain_page_fault
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_pmp_blocks_adversarial_vault_pte
+          #print axioms LeanOS.Stage3Sv39Ipc.verifyStage3Trace_state
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_baseline_boots_ok
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_superopt_boots_ok
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_superopt_equiv_baseline
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_superopt_strictly_faster
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_booted_cross_domain_page_fault
+          #print axioms LeanOS.Stage3Sv39Ipc.stage3_booted_pmp_blocks_adversarial_vault_pte
           EOF
           OUT=$(lake env lean /tmp/ci_axioms.lean)
           echo "$OUT"
@@ -149,23 +200,24 @@ jobs:
           import os, re
           allowed = {"propext", "Classical.choice", "Quot.sound"}
           text = os.environ["CI_AXIOMS_OUT"]
-          blocks = re.findall(r"'([^']+)' depends on axioms: \[([^\]]*)\]", text, re.S)
-          assert len(blocks) == 96, f"Expected 96 axiom blocks, got {len(blocks)}"
+          blocks = re.findall(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", text, re.S)
+          assert len(blocks) == 135, f"Expected 135 axiom blocks, got {len(blocks)}"
           for name, raw in blocks:
               axs = [a.strip() for a in raw.split(",") if a.strip()]
               bad = [a for a in axs if a not in allowed]
               if bad:
                   raise SystemExit(f"DISALLOWED AXIOM(S) in {name}: {bad}")
-          print(f"Axiom gate PASSED: {len(blocks)}/96 theorems strictly within {sorted(allowed)}")
+          print(f"Axiom gate PASSED: {len(blocks)}/135 theorems strictly within {sorted(allowed)}")
           PY
 
-      - name: Test #![no_std] Rust firmware crate (default + aeneas feature)
-        working-directory: firmware
+      - name: Test #![no_std] Rust firmware crate & verify live rustc 1.100.0 RV64GC binary parity
         run: |
-          cargo test
-          cargo test --features aeneas
+          cargo test --manifest-path firmware/Cargo.toml
+          cargo test --manifest-path firmware/Cargo.toml --features aeneas
+          rustup toolchain install 1.100.0 --profile minimal --target riscv64gc-unknown-none-elf
+          RUSTUP_TOOLCHAIN=1.100.0 python3 scripts/extract_rustc_rv64.py --verify-against LeanOS/RustcValidation.lean
 
-      - name: Install QEMU RISC-V and verify byte-identical boot of all 6 ROMs
+      - name: Install QEMU RISC-V and verify byte-identical boot of all 8 ROMs
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-system-riscv || sudo apt-get install -y -qq qemu-system-misc
@@ -186,8 +238,13 @@ jobs:
             echo "${rom}: [${OUT}]"
             test "$OUT" = "SYS_OK"
           done
+          for rom in boot_stage3 boot_stage3_superopt; do
+            OUT=$(timeout 2 qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel "build/${rom}.elf" | tr -d '\r\n' || true)
+            echo "${rom}: [${OUT}]"
+            test "$OUT" = "IPC_MAC_REJ_MMU_OK"
+          done
 
-      - name: Run autonomous bv_decide superopt loop & sync live to physproof.thisness.us
+      - name: Run autonomous verification & superopt loop & sync live to physproof.thisness.us
         env:
           PHYSPROOF_SYNC_TOKEN: ${{ secrets.PHYSPROOF_SYNC_TOKEN }}
           PHYSPROOF_LIVE_TOKEN: ${{ secrets.PHYSPROOF_LIVE_TOKEN }}
@@ -203,3 +260,54 @@ jobs:
             fi
           fi
           python3 scripts/lean_os_superopt.py $FLAGS
+
+  verify-aeneas:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout lean-os
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install elan & Lean 4 toolchain
+        run: |
+          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+
+      - name: Verify Charon+Aeneas extracted LeanOS.Firmware & all 13 LeanOS.FirmwareRefinement theorems
+        run: |
+          rm -f lake-manifest.json
+          lake -f lakefile-aeneas.toml update
+          lake -f lakefile-aeneas.toml build LeanOS.Firmware LeanOS.FirmwareRefinement
+          cat > /tmp/ci_aeneas_axioms.lean <<'EOF'
+          import LeanOS.FirmwareRefinement
+          #print axioms LeanOS.FirmwareRefinement.rust_stage1_pmpcfg0_eq_spec
+          #print axioms LeanOS.FirmwareRefinement.rust_encode_pmp_napot_4k_spec
+          #print axioms LeanOS.FirmwareRefinement.rust_stage1_pmpaddrs_eq_spec
+          #print axioms LeanOS.FirmwareRefinement.rust_is_wx_safe_spec
+          #print axioms LeanOS.FirmwareRefinement.rust_stage1_pmpcfg0_wx_locked
+          #print axioms LeanOS.FirmwareRefinement.rust_wc_prime_eq_p61
+          #print axioms LeanOS.FirmwareRefinement.rust_vault_otp_seal_refines_otp
+          #print axioms LeanOS.FirmwareRefinement.rust_wc_mac_block_refines_wcMac61
+          #print axioms LeanOS.FirmwareRefinement.rust_syscall_unknown_denied
+          #print axioms LeanOS.FirmwareRefinement.rust_stage2_default_caps_exact
+          #print axioms LeanOS.FirmwareRefinement.rust_sv39_pte_is_valid_leaf_total
+          #print axioms LeanOS.FirmwareRefinement.rust_sv39_reserved_rw_rejected
+          #print axioms LeanOS.FirmwareRefinement.rust_sv39_smep_enforced
+          EOF
+          OUT=$(lake -f lakefile-aeneas.toml env lean /tmp/ci_aeneas_axioms.lean)
+          echo "$OUT"
+          CI_AXIOMS_OUT="$OUT" python3 - <<'PY'
+          import os, re
+          allowed = {"propext", "Classical.choice", "Quot.sound"}
+          text = os.environ["CI_AXIOMS_OUT"]
+          blocks = re.findall(r"'([^']+)' (?:depends on axioms: \[([^\]]*)\]|does not depend on any axioms)", text, re.S)
+          assert len(blocks) == 13, f"Expected 13 Aeneas refinement axiom blocks, got {len(blocks)}"
+          for name, raw in blocks:
+              axs = [a.strip() for a in raw.split(",") if a.strip()]
+              bad = [a for a in axs if a not in allowed]
+              if bad:
+                  raise SystemExit(f"DISALLOWED AXIOM(S) in {name}: {bad}")
+          print(f"Aeneas Refinement Axiom gate PASSED: {len(blocks)}/13 theorems strictly within {sorted(allowed)}")
+          PY

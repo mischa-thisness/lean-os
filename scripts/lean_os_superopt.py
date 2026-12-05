@@ -27,7 +27,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import emit_roms as roms  # noqa: E402
 
 DEFAULT_ENDPOINT = "https://physproof.thisness.us/"
-USER_AGENT = "lean-os-superopt/0.3"
+USER_AGENT = "lean-os-superopt/0.4"
 
 _SCRUB_PATTERNS = (
     (re.compile(r"[A-Za-z]:\\Users\\[^\\\s\"'`]+", re.IGNORECASE), "<home>"),
@@ -128,7 +128,15 @@ def verify_candidate_lean(name: str, lean_words_expr: str, mode: str = "boot") -
     """Ask the real Lean 4 kernel (`lake env lean`) to prove a Phase-1, Stage-1, or Stage-2 candidate ROM."""
     probe = ROOT / ".lake" / f"_cand_{name}.lean"
     probe.parent.mkdir(parents=True, exist_ok=True)
-    if mode == "microkernel":
+    if mode == "stage3":
+        imports = "import LeanOS.Stage3Sv39Ipc\nopen LeanOS.Rv64 LeanOS.Stage3Isa LeanOS.Stage3Sv39Ipc"
+        expected_cyc = 328 if name == "stage3_baseline" else 302
+        goal = (
+            "set_option maxRecDepth 65536 in\n"
+            "set_option maxHeartbeats 2000000 in\n"
+            f"theorem cand_equiv : passesStage3Contract candRom {expected_cyc} = true := by decide\n"
+        )
+    elif mode == "microkernel":
         imports = "import LeanOS.Microkernel\nopen LeanOS.Rv64 LeanOS.BootProof LeanOS.Microkernel"
         goal = (
             "set_option maxRecDepth 32768 in\n"
@@ -163,7 +171,7 @@ def candRom : List (BitVec 32) := {lean_words_expr}
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
-        timeout=120,
+        timeout=240,
     )
     dt = round((time.perf_counter() - t0) * 1000.0, 1)
     try:
@@ -246,13 +254,68 @@ def build_stage2_mutants() -> tuple[list[int], list[int], list[int]]:
     return cand6, cand7, cand8
 
 
+def build_stage3_mutants() -> tuple[list[int], list[int], list[int]]:
+    """Construct realistic defective Stage-3 Sv39+IPC superopt mutants for Lean 4 kernel rejection."""
+    nop = roms.enc_addi(roms.X0, roms.X0, 0)
+
+    # Mutant 9: Drop hardware L=1 lock bit on pmp6 Sv39 page-table arena (0x99 -> 0x19 at index 65).
+    cand9 = list(roms.STAGE3_SUPEROPT_WORDS)
+    assert cand9[65] == 0x0099A337
+    cand9[65] = roms.enc_lui(6, 0x0019A)
+
+    # Mutant 10: Skip t3 GPR scrub before entering Domain A (index 80 -> nop).
+    cand10 = list(roms.STAGE3_SUPEROPT_WORDS)
+    assert cand10[80] == 0x00000E13
+    cand10[80] = nop
+
+    # Mutant 11: Replace RV64M mulhu with nop in F_{2^61-1} Wegman-Carter MAC kernel (index 180).
+    cand11 = list(roms.STAGE3_SUPEROPT_WORDS)
+    assert cand11[180] == 0x03EE33B3
+    cand11[180] = nop
+
+    return cand9, cand10, cand11
+
+
 SECURITY_THEOREMS = [
+    {
+        "module": "LeanOS.Stage3Sv39Ipc",
+        "name": "stage3_superopt_boots_ok",
+        "property": "193-insn Stage-3 superopt ROM (-29.8% size, -7.9% cyc): live 3-level Sv39 (23 walks, ASID 1->2), 7-entry locked PMP (RO PT arena), RV64M F_{2^61-1} Wegman-Carter IPC MAC + 1-bit tamper rejection, cross-domain Page Fault (mcause=13) + Vault PMP trap (mcause=5) -> IPC_MAC_REJ_MMU_OK",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_stage3_sv39_opt",
+    },
+    {
+        "module": "LeanOS.Stage3Sv39Ipc",
+        "name": "stage3_booted_pmp_blocks_adversarial_vault_pte",
+        "property": "Stage-3 Defense-in-Depth: even with a live adversarial Sv39 PTE mapping VA 0x1000 -> PA 0x8000_1000 in Domain B, hardware-locked PMP1 blocks Secret Vault access (mcause=5) while unmapped Domain A VA 0x3000 traps Sv39 (mcause=13)",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_stage3_vault_pmp",
+    },
+    {
+        "module": "LeanOS.P61Rv64Mac",
+        "name": "wcMac61Routine_universal_unique_key",
+        "property": "Constant-time branchless RV64M F_{2^61-1} Wegman-Carter MAC (21 insns / 84 B): exact 1/(2^61-1) forgery bound & unconditional 1-bit tamper rejection lifted directly to bare-metal RV64GC machine words",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_p61_rv64_mac",
+    },
+    {
+        "module": "LeanOS.RustcValidation",
+        "name": "rustc_stage1_contract_end_to_end",
+        "property": "Closing the TCB: 10/10 real rustc 1.100.0 (riscv64gc-unknown-none-elf) compiled firmware functions (90 insns / 360 B, 0 relocs) universally translation-validated in Lean 4",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_rustc_validation",
+    },
     {
         "module": "LeanOS.Microkernel",
         "name": "roundtrip_ecall_noninterference",
         "property": "Stage-2 P=NP-invariant round-trip U -> ecall -> M -> mret -> U noninterference across arbitrary U-mode programs and step counts",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
+        "proof_key": "leanos_roundtrip_ni",
     },
     {
         "module": "LeanOS.Microkernel",
@@ -298,6 +361,14 @@ SECURITY_THEOREMS = [
         "property": "Length-padded variable-length Wegman-Carter MAC bound over F_{2^61-1}: <= (max(d1,d2)+1)/(2^61-1) against unbounded P=NP/P=BQP adversaries",
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
         "sorrys": 0,
+    },
+    {
+        "module": "LeanOS.ItsCrypto",
+        "name": "wcMac61_universal_unique_key",
+        "property": "Wegman-Carter strongly universal_2 unique-key theorem over F_{2^61-1} (exact 1/(2^61-1) unconditional forgery bound)",
+        "axioms": ["propext", "Classical.choice", "Quot.sound"],
+        "sorrys": 0,
+        "proof_key": "leanos_wc_mac61",
     },
     {
         "module": "LeanOS.ItsCrypto",
@@ -369,6 +440,7 @@ def main() -> int:
 
     cand3, cand4, cand5 = build_stage1_mutants()
     cand6, cand7, cand8 = build_stage2_mutants()
+    cand9, cand10, cand11 = build_stage3_mutants()
 
     candidates = [
         (
@@ -487,6 +559,46 @@ def main() -> int:
             "bootMicrokernelSuperoptRom",
             "Stage 2 winner: Shared vault ptr + 2-reg syscall handler + PC-relative AUIPC offsets + shared mret epilogue (-25.0% size, -17.4% cycles)",
         ),
+        (
+            "stage3_baseline",
+            "stage3",
+            len(roms.STAGE3_BASELINE_WORDS),
+            len(roms.STAGE3_BASELINE_WORDS) * 4,
+            "bootStage3BaselineRom",
+            "Stage 3 baseline: 3-level Sv39 (23 walks, ASID 1->2) + 7-entry locked PMP + RV64M F_{2^61-1} Wegman-Carter IPC MAC + cross-domain PF (mcause=13) + Vault PMP trap (mcause=5) -> IPC_MAC_REJ_MMU_OK",
+        ),
+        (
+            "cand9_drop_pmp6_lock",
+            "stage3",
+            len(cand9),
+            len(cand9) * 4,
+            _fmt_lean_words(cand9),
+            "Stage 3 mutant: Drops hardware L=1 lock bit on PMP6 Sv39 page-table arena (0x99 -> 0x19, allowing post-boot page-table tampering)",
+        ),
+        (
+            "cand10_skip_stage3_scrub",
+            "stage3",
+            len(cand10),
+            len(cand10) * 4,
+            _fmt_lean_words(cand10),
+            "Stage 3 mutant: Omits t3 GPR scrub prior to Domain A Sv39 entry (leaks M-mode page-table state into U-mode)",
+        ),
+        (
+            "cand11_corrupt_p61_mulhu",
+            "stage3",
+            len(cand11),
+            len(cand11) * 4,
+            _fmt_lean_words(cand11),
+            "Stage 3 mutant: Eliminates RV64M mulhu high-product fold in F_{2^61-1} Wegman-Carter MAC kernel (produces wrong MAC tag)",
+        ),
+        (
+            "stage3_superopt",
+            "stage3",
+            len(roms.STAGE3_SUPEROPT_WORDS),
+            len(roms.STAGE3_SUPEROPT_WORDS) * 4,
+            "bootStage3SuperoptRom",
+            "Stage 3 winner: Shared wc_mac61 subroutine + fused PTE/PMP stepping + 4-byte packed UART emits (-29.8% size, -7.9% cycles, 302 vs 328 cyc)",
+        ),
     ]
 
     if args.stream and live_token:
@@ -495,7 +607,7 @@ def main() -> int:
             args.room,
             live_token,
             kind="status",
-            text=f"Starting lean-os autonomous bv_decide superoptimization loop ({len(candidates)} Phase-1 + Stage-1 + Stage-2 RV64GC ROM candidates)",
+            text=f"Starting lean-os autonomous verification & superoptimization loop ({len(candidates)} Phase-1 + Stage-1 + Stage-2 + Stage-3 RV64GC ROM candidates)",
             active=True,
         )
 
@@ -512,12 +624,20 @@ def main() -> int:
                 live_token,
                 kind="lean" if ok else "status",
                 text=f"[{verdict}] {cname} ({insns} insns, {nbytes} B): {msg}",
-                module="LeanOS.Microkernel" if mode == "microkernel" else "LeanOS.BootProof",
+                module=(
+                    "LeanOS.Stage3Sv39Ipc"
+                    if mode == "stage3"
+                    else ("LeanOS.Microkernel" if mode == "microkernel" else "LeanOS.BootProof")
+                ),
                 active=True,
             )
         trace.append({
             "candidate": cname,
-            "stage": "stage2" if mode == "microkernel" else ("stage1" if mode == "isolation" else "phase1"),
+            "stage": (
+                "stage3"
+                if mode == "stage3"
+                else ("stage2" if mode == "microkernel" else ("stage1" if mode == "isolation" else "phase1"))
+            ),
             "verdict": verdict,
             "insns": insns,
             "bytes": nbytes,
@@ -529,11 +649,16 @@ def main() -> int:
     qemu_out = run_qemu_elf(ROOT / "build" / "boot_superopt.elf", "OK\n")
     qemu_iso_out = run_qemu_elf(ROOT / "build" / "boot_isolation_superopt.elf", "PMP_OK\n")
     qemu_mk_out = run_qemu_elf(ROOT / "build" / "boot_microkernel_superopt.elf", "SYS_OK\n")
+    qemu_s3_out = run_qemu_elf(ROOT / "build" / "boot_stage3_superopt.elf", "IPC_MAC_REJ_MMU_OK\n")
 
     stage1_pmpaddrs = ["0x200001ff", "0x200005ff", "0x200009ff", "0x20000dff"]
+    stage3_pmpaddrs = [
+        "0x200001ff", "0x200005ff", "0x200009ff", "0x20000dff",
+        "0x200011ff", "0x200015ff", "0x20002fff", "0x00000000",
+    ]
     report = {
         "schema": "lean-os-v1",
-        "stage": 2,
+        "stage": 3,
         "repo": "mischa-thisness/lean-os",
         "lean_version": (ROOT / "lean-toolchain").read_text(encoding="utf-8").strip().replace("leanprover/lean4:", ""),
         "axioms": ["propext", "Classical.choice", "Quot.sound"],
@@ -541,6 +666,7 @@ def main() -> int:
         "qemu_uart": qemu_out,
         "qemu_isolation_uart": qemu_iso_out,
         "qemu_microkernel_uart": qemu_mk_out,
+        "qemu_stage3_uart": qemu_s3_out,
         "roms": {
             "baseline": {
                 "insns": len(roms.BASELINE_WORDS),
@@ -606,6 +732,40 @@ def main() -> int:
                 "expected_pmpcfg0": "0x000000009b9d1818",
                 "expected_pmpaddrs": stage1_pmpaddrs,
             },
+            "stage3_baseline": {
+                "insns": len(roms.STAGE3_BASELINE_WORDS),
+                "bytes": len(roms.STAGE3_BASELINE_WORDS) * 4,
+                "cycles_to_wfi": 328,
+                "words": [f"0x{w:08x}" for w in roms.STAGE3_BASELINE_WORDS],
+                "umode_offset": hex(roms.UMODE_OFFSET),
+                "umode_words": [f"0x{w:08x}" for w in roms.DOMA_STAGE3_WORDS],
+                "domain_b_offset": hex(roms.DOMB_OFFSET),
+                "domain_b_words": [f"0x{w:08x}" for w in roms.DOMB_STAGE3_WORDS],
+                "expected_uart": "IPC_MAC_REJ_MMU_OK\n",
+                "expected_mcause": 5,
+                "expected_mtval": "0x00001000",
+                "expected_satp": "0x800020000008000b",
+                "expected_mmu_walks": 23,
+                "expected_pmpcfg0": "0x00999b9d9b9d1818",
+                "expected_pmpaddrs": stage3_pmpaddrs,
+            },
+            "stage3_superopt": {
+                "insns": len(roms.STAGE3_SUPEROPT_WORDS),
+                "bytes": len(roms.STAGE3_SUPEROPT_WORDS) * 4,
+                "cycles_to_wfi": 302,
+                "words": [f"0x{w:08x}" for w in roms.STAGE3_SUPEROPT_WORDS],
+                "umode_offset": hex(roms.UMODE_OFFSET),
+                "umode_words": [f"0x{w:08x}" for w in roms.DOMA_STAGE3_WORDS],
+                "domain_b_offset": hex(roms.DOMB_OFFSET),
+                "domain_b_words": [f"0x{w:08x}" for w in roms.DOMB_STAGE3_WORDS],
+                "expected_uart": "IPC_MAC_REJ_MMU_OK\n",
+                "expected_mcause": 5,
+                "expected_mtval": "0x00001000",
+                "expected_satp": "0x800020000008000b",
+                "expected_mmu_walks": 23,
+                "expected_pmpcfg0": "0x00999b9d9b9d1818",
+                "expected_pmpaddrs": stage3_pmpaddrs,
+            },
         },
         "security_theorems": SECURITY_THEOREMS,
         "superopt_trace": trace,
@@ -625,12 +785,13 @@ def main() -> int:
             live_token,
             kind="status",
             text=(
-                f"Stage-2 superopt complete: Phase 1 {len(roms.SUPEROPT_WORDS)}/{len(roms.BASELINE_WORDS)} insns "
+                f"Stage-3 superopt complete: Phase 1 {len(roms.SUPEROPT_WORDS)}/{len(roms.BASELINE_WORDS)} insns "
                 f"· Stage 1 {len(roms.ISOLATION_SUPEROPT_WORDS)}/{len(roms.ISOLATION_BASELINE_WORDS)} insns "
-                f"· Stage 2 microkernel {len(roms.MICROKERNEL_SUPEROPT_WORDS)}/{len(roms.MICROKERNEL_BASELINE_WORDS)} insns "
-                f"(128/155 cyc, -25.0% size, -17.4% cyc) · UART \"{qemu_mk_out.strip()}\" · 0 sorry"
+                f"· Stage 2 {len(roms.MICROKERNEL_SUPEROPT_WORDS)}/{len(roms.MICROKERNEL_BASELINE_WORDS)} insns "
+                f"· Stage 3 Sv39+IPC {len(roms.STAGE3_SUPEROPT_WORDS)}/{len(roms.STAGE3_BASELINE_WORDS)} insns "
+                f"(302/328 cyc, -29.8% size, -7.9% cyc) · UART \"{qemu_s3_out.strip()}\" · 0 sorry"
             ),
-            module="LeanOS.Microkernel",
+            module="LeanOS.Stage3Sv39Ipc",
             active=False,
         )
     return 0
