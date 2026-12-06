@@ -24,7 +24,7 @@ jobs:
           curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
 
-      - name: Verify all 10 LeanOS modules & enforce strict 145-theorem axiom gate (0 sorryAx, 0 ofReduceBool, 0 custom axioms)
+      - name: Verify all 10 LeanOS modules & enforce strict 135-theorem core axiom gate (0 sorryAx, 0 ofReduceBool, 0 custom axioms)
         run: |
           lake build
           cat > /tmp/ci_axioms.lean <<'EOF'
