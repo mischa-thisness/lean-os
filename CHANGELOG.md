@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-05
+
+### Added
+- **Ecosystem-Aligned `formalization.yaml` (`v0.4`):** Added strictly `mathlib-initiative/formalization.yaml` `v0.4`-valid manifest with `$schema` modeline, `arxiv` + `msc2020` classification, cross-repo `related_formalizations` links (`PhysProof`, `physproof-soc`, `AeneasVerif/aeneas`), zero-sorry standard-axiom `status.main_results`, honest `fidelity.divergences`, and `alignment.statements`.
+- **Sovereign Studio Visual Suite (`docs/assets/`):** Added 512×512 hardware squircle icon (`icon.png`), 1600×520 hero banner (`hero-banner.png`), 1280×640 GitHub Social Preview (`social-preview.png`), 1600px Stage-1 → Stage-3 verification pipeline schematic (`architecture.png`), and studio-framed live `physproof.thisness.us/#riscv` Stage-3 Wasm cockpit showcase (`showcase-system.png`).
+
+### Changed
+- **Flagship Documentation & GitHub Discovery (`README.md`, GitHub metadata):** Expanded `README.md` with Sovereign Studio visual hero, CI/release/cockpit badges, narrative pitch, Stage-3 live execution walkthrough, 8-ROM superoptimization benchmark table, 12-module theorem inventory, explicit trust boundary, and PhysProof ecosystem links (`PhysProof`, `physproof-live`, `physproof-soc`, `formalization.yaml`); curated 15 GitHub topics and set live homepage URL (`https://physproof.thisness.us/#riscv`).
+
 ## [0.4.0] - 2026-12-05
 
 ### Added
