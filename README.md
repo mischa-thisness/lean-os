@@ -1,8 +1,8 @@
-<!-- sovereign-studio:hero:start -->
+<!-- oled-neon:hero:start -->
 <p align="center">
   <img src="docs/assets/hero-banner.png" alt="LeanOS — FORMALLY VERIFIED RV64GC MICROKERNEL" width="100%" />
 </p>
-<!-- sovereign-studio:hero:end -->
+<!-- oled-neon:hero:end -->
 
 <p align="center">
   <a href="https://github.com/mischa-thisness/lean-os/actions/workflows/ci.yml"><img src="https://github.com/mischa-thisness/lean-os/actions/workflows/ci.yml/badge.svg" alt="CI Status" /></a>
@@ -31,7 +31,7 @@ Most formally verified operating systems stop at an abstract C or Rust model, tr
 
 ---
 
-<!-- sovereign-studio:showcase:start -->
+<!-- oled-neon:showcase:start -->
 ## Live Stage-3 RV64GC + Sv39 Wasm Cockpit
 
 > Run all 8 verified ROMs, inject live adversarial faults (Vault read, PMP lock bypass, W^X data execution, forged `ECALL` capability, cross-domain Sv39/MAC tamper), inspect all 8 PMP entries + 32 GPRs + 23 Sv39 walks, and re-verify 12 theorems in `nanoda_lib` Wasm at [**https://physproof.thisness.us/#riscv**](https://physproof.thisness.us/#riscv).
@@ -41,17 +41,17 @@ Most formally verified operating systems stop at an abstract C or Rust model, tr
     <img src="docs/assets/showcase-system.png" alt="LeanOS Live Stage-3 RV64GC + Sv39 Wasm Cockpit" width="100%" />
   </a>
 </p>
-<!-- sovereign-studio:showcase:end -->
+<!-- oled-neon:showcase:end -->
 
 ---
 
-<!-- sovereign-studio:arch:start -->
+<!-- oled-neon:arch:start -->
 ## Architecture & Signal Flow
 
 <p align="center">
   <img src="docs/assets/architecture.png" alt="LeanOS Architecture & Verification Signal Flow" width="100%" />
 </p>
-<!-- sovereign-studio:arch:end -->
+<!-- oled-neon:arch:end -->
 
 ---
 
