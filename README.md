@@ -1,3 +1,13 @@
+> [!IMPORTANT]
+> **Archived — Consolidated into [`mischa-thisness/physproof-system`](https://github.com/mischa-thisness/physproof-system)**
+>
+> All active development of the zero-Mathlib RV64GC ISA, microkernel, `#![no_std]` Rust firmware, and Charon/Aeneas proofs has moved (with full Git history preserved) into the unified 4-package diamond repository [`mischa-thisness/physproof-system`](https://github.com/mischa-thisness/physproof-system):
+> - **`isa/`** (`PhysProofISA`, zero dependencies — directly imported by [`mischa-thisness/PhysProof`](https://github.com/mischa-thisness/PhysProof))
+> - **`os/`** (`PhysProofOS`, microkernel, verified ROMs, and `#![no_std]` Rust firmware)
+> - **`os-aeneas/`** (`PhysProofOSAeneas`, isolated Charon/Aeneas refinement proofs)
+>
+> Live Observatory: [**physproof.thisness.us/#os**](https://physproof.thisness.us/#os)
+
 <!-- oled-neon:hero:start -->
 <p align="center">
   <img src="docs/assets/hero-banner.png" alt="LeanOS — FORMALLY VERIFIED RV64GC MICROKERNEL" width="100%" />

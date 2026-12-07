@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+- **Archived & Consolidated into `mischa-thisness/physproof-system` (`README.md`):** Added top-of-README archival migration pointer directing users and contributors to `mischa-thisness/physproof-system` (`isa/`, `os/`, `os-aeneas/`) following completion of the Phase 3 L6 ↔ L2/L3 kernel bridges in `PhysProof` and live verification at `https://physproof.thisness.us/#os`.
+
 ### Fixed
 - **CI Step Label Accuracy (`.github/workflows/ci.yml`):** Corrected the core axiom gate step label (`145` → `135` core theorems, matching line 204's exact assertion alongside the 13 Aeneas refinement theorems = 148 total).
 
